@@ -1,0 +1,36 @@
+# --- private working docs (not shared on GitHub) ---
+docs/
+patches/
+
+# --- python ---
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# --- models (large; users download via the app) ---
+models/yolo/*.pt
+models/density/*.pth
+
+# --- runtime data & outputs ---
+.crowddata/
+output/
+settings.json
+requirements.lock.txt
+
+# --- frontend ---
+frontend/node_modules/
+frontend/dist/
+
+# --- editor / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# share example images (override any broad ignore)
+!examples/
+!examples/**
+
+# local working images (not shared; use examples/ for the repo set)
+pictures/

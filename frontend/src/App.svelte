@@ -1,0 +1,567 @@
+<script>
+  import { onMount } from 'svelte'
+  import * as api from './lib/api.js'
+
+  let settings = $state({
+    model: 'yolo11x.pt', conf: 0.1, imgsz: 1280, slice: 768, overlap: 0.2,
+    mode: 'auto', density_model: 'DM-Count', density_weights: 'QNRF', full_res: true, threshold: 0.35, use_gpu: true,
+    ratio: 5.0, heat_vmax: 0.3, output_dir: '', auto_load: true,
+  })
+  let mode = $state('files')
+  let fileList = $state([])
+  let folder = $state('')
+  let folders = $state([])
+  let images = $state([])
+  let analyzing = $state(false)
+  let current = $state(null)
+  let imgLoading = $state({})
+  let progress = $state({ done: 0, total: 0 })
+  let status = $state('')
+  let lightbox = $state(null)
+  let dragover = $state(false)
+  let fileInput = $state(null)
+  let dmatrix = $state({ 'DM-Count': ['QNRF','SHA','SHB'] })
+  let dl = $state(null)   // {done,total,current,size_mb,path,status}
+
+  let anyAnalyzed = $derived(images.some(i => i.analyzed && !i.error))
+  let linkedAll = $derived(images.filter(i => i.linked))
+  let linked = $derived(images.filter(i => i.linked && i.analyzed && !i.error))
+  function stat(arr) {
+    if (!arr.length) return null
+    const sum = arr.reduce((a, b) => a + b, 0)
+    return { avg: Math.round(sum / arr.length), min: Math.min(...arr), max: Math.max(...arr) }
+  }
+  let detStats = $derived(stat(linked.map(i => i.det_count)))
+  let densStats = $derived(stat(linked.map(i => i.density_count)))
+  function label(m) { return m === 'detection' ? 'Detection' : 'Heatmap' }
+
+  function fromPublic(it) {
+    return { ...it, linked: false, showOriginal: false,
+             local: { conf: it.settings?.conf ?? settings.conf,
+                      imgsz: it.settings?.imgsz ?? settings.imgsz,
+                      slice: it.settings?.slice ?? settings.slice,
+                      heat_vmax: it.settings?.heat_vmax ?? settings.heat_vmax } }
+  }
+
+  onMount(async () => {
+    try { settings = { ...settings, ...(await api.getSettings()) } } catch {}
+    try { folders = await api.getFolders() } catch {}
+    try { dmatrix = await api.densityMatrix() } catch {}
+    // Restore persisted items (survives refresh + backend restart).
+    try {
+      const st = await api.getState()
+      if (st.items && st.items.length) images = st.items.map(fromPublic)
+    } catch {}
+    // Auto-load default folder: appends any NEW unanalyzed images (dedups).
+    try {
+      const def = await api.defaultFolder()
+      if (def) {
+        folder = def; mode = 'folder'
+        if (settings.auto_load) {
+          try { await doStage([], def) } catch (e) { status = 'Auto-load: ' + e }
+        }
+      }
+    } catch (e) { status = 'Startup error: ' + e }
+  })
+
+  function seed(it) {
+    return { ...it, linked: false, showOriginal: false,
+             local: { conf: settings.conf, imgsz: settings.imgsz,
+                      slice: settings.slice, heat_vmax: settings.heat_vmax,
+                      density_model: settings.density_model, density_weights: settings.density_weights, mode: settings.mode || 'auto' } }
+  }
+  function onFiles(e) { fileList = Array.from(e.target.files) }
+  async function doStage(files, fld) {
+    status = 'Loading...'
+    const items = await api.stage(files, fld)
+    for (const it of items) images = [...images, seed(it)]
+    status = images.length + ' image(s) in gallery'
+  }
+  async function loadStaged() {
+    if (mode === 'files') { await doStage(fileList, ''); fileList = []; if (fileInput) fileInput.value = '' }
+    else { await doStage([], folder) }
+  }
+  function onDrop(e) {
+    e.preventDefault(); dragover = false
+    const f = Array.from(e.dataTransfer.files).filter(x => x.type.startsWith('image/'))
+    if (f.length) fileList = [...fileList, ...f]
+  }
+  function effSettings(img) { return { ...settings, ...img.local } }
+
+  async function analyzeAll() {
+    if (!images.length) { status = 'Nothing to analyze'; return }
+    analyzing = true; progress = { done: 0, total: images.length }
+    for (const img of images) {
+      current = img.id; status = 'Analyzing ' + (progress.done + 1) + '/' + progress.total + ': ' + img.name
+      const res = await api.analyzeOne(img.id, effSettings(img))
+      if (res && res.error === 'unknown id') {
+        analyzing = false; current = null
+        status = 'Session was reset - reloading gallery...'
+        await resyncGallery(); return
+      }
+      images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+      progress = { ...progress, done: progress.done + 1 }
+    }
+    current = null; analyzing = false; status = 'Done - ' + progress.total + ' analyzed'
+  }
+  async function reanalyzeOne(img) {
+    current = img.id; status = 'Analyzing ' + img.name + '...'
+    let res = await api.analyzeOne(img.id, effSettings(img))
+    if (res && res.error === 'unknown id') {
+      // backend restarted - re-sync gallery and abort gracefully
+      current = null
+      status = 'Session was reset - reloading gallery...'
+      await resyncGallery()
+      return
+    }
+    imgLoading = { ...imgLoading, [img.id]: true }
+    images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+    current = null; status = ''
+  }
+
+  async function resyncGallery() {
+    // Rebuild gallery from whatever the backend currently has.
+    try {
+      const st = await api.getState()
+      images = (st.items || []).map(fromPublic)
+      const def = await api.defaultFolder()
+      if (def && settings.auto_load) { folder = def; await doStage([], def) }
+      status = 'Gallery reloaded.'
+    } catch (e) { status = 'Reload failed: ' + e }
+  }
+  async function gotoVersion(img, idx0) {
+    if (idx0 < 0 || idx0 >= img.total) return
+    const res = await api.selectVersion(img.id, idx0)
+    images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+  }
+  function setMethodLocal(id, method) {
+    // instant: just swap which cached overlay we show, then tell backend
+    images = images.map(i => {
+      if (i.id !== id) return i
+      const overlay = method === 'detection' ? i.overlay_det : i.overlay_dens
+      const count = method === 'detection' ? i.det_count : i.density_count
+      return { ...i, method, overlay, count }
+    })
+    api.override(id, method)
+    if (lightbox && lightbox.id === id) {
+      const im = images.find(i => i.id === id)
+      lightbox = { ...lightbox, ...im }
+    }
+  }
+  async function removeImg(id) { await api.removeImage(id); images = images.filter(i => i.id !== id) }
+  async function removeAll() { await api.clearAll(); images = []; status = 'All removed' }
+  async function clearAnalysis(img) {
+    const res = await api.clearAnalysis(img.id)
+    images = images.map(i => i.id === img.id ? { ...i, ...res, showOriginal: false } : i)
+  }
+  async function clearAllAnalyses() {
+    const res = await api.clearAllAnalyses()
+    if (res.items) images = images.map(i => {
+      const m = res.items.find(x => x.id === i.id)
+      return m ? { ...i, ...m, showOriginal: false } : i
+    })
+    status = 'All analyses cleared'
+  }
+  function toggleLink(id) { images = images.map(i => i.id === id ? { ...i, linked: !i.linked } : i) }
+  function linkAll(v) { images = images.map(i => ({ ...i, linked: v })) }
+  function toggleOriginal(id) { images = images.map(i => i.id === id ? { ...i, showOriginal: !i.showOriginal } : i) }
+  async function downloadModels() {
+    dl = { done: 0, total: 0, current: 'starting', status: 'downloading' }
+    const res = await fetch('/api/download_models')
+    const reader = res.body.getReader()
+    const dec = new TextDecoder()
+    let buf = ''
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += dec.decode(value, { stream: true })
+      const lines = buf.split('\n'); buf = lines.pop()
+      for (const ln of lines) {
+        if (ln.trim()) { try { dl = JSON.parse(ln) } catch {} }
+      }
+    }
+    dl = { ...dl, status: 'complete' }
+    setTimeout(() => { dl = null }, 4000)
+  }
+  function applyToAll() {
+    images = images.map(i => ({ ...i, local: {
+      conf: settings.conf, imgsz: settings.imgsz, slice: settings.slice,
+      heat_vmax: settings.heat_vmax, density_model: settings.density_model,
+      density_weights: settings.density_weights, mode: settings.mode } }))
+    status = 'Settings applied to all images'
+  }
+  async function persist() { await api.saveSettings(settings); await api.setOutput(settings.output_dir); status = 'Settings saved' }
+  async function refreshFolders() { folders = await api.getFolders() }
+  function openLightbox(i) { if (i.analyzed && i.overlay) lightbox = { ...i } }
+  function goFullscreen() {
+    const el = document.getElementById('lightbox-img')
+    if (el && el.requestFullscreen) el.requestFullscreen()
+  }
+  function tileSrc(img) {
+    if (img.showOriginal || !img.analyzed || !img.overlay) return img.original
+    return img.overlay
+  }
+</script>
+
+<header class="topbar">
+  <span class="logo">&#9676;</span>
+  <div><h1>Crowd Counter</h1>
+    <p>Detection + heatmap, auto-routed. Per-image tuning, version history, link for stats.</p></div>
+</header>
+
+<main>
+  <aside class="sidebar">
+    <div class="card control-panel">
+      <div class="cp-row">
+        <span class="cp-count">{images.length} image(s)</span>
+        <span class="muted">{linkedAll.length} linked</span>
+      </div>
+      <div class="segmented-actions">
+        <button class="ghost" onclick={() => linkAll(true)}>Link all</button>
+        <button class="ghost" onclick={() => linkAll(false)}>Unlink all</button>
+      </div>
+      <div class="segmented-actions">
+        <a href={api.exportUrl('csv')} class="exp"><button class="ghost wide">CSV</button></a>
+        <a href={api.exportUrl('json')} class="exp"><button class="ghost wide">JSON</button></a>
+      </div>
+      <div class="status-area">
+        <div class="bar"><div class="fill"
+          style="width:{analyzing && progress.total ? (progress.done/progress.total*100):0}%;
+                 opacity:{analyzing ? 1 : 0}"></div></div>
+        <span class="status-text">{status}</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Add images</h3>
+      <div class="segmented mode">
+        <button class:active={mode==='files'} onclick={() => mode='files'}>Files</button>
+        <button class:active={mode==='folder'} onclick={() => mode='folder'}>Server folder</button>
+      </div>
+      {#if mode === 'files'}
+        <div class="dropzone" class:over={dragover} role="button" tabindex="0"
+             ondragover={e => { e.preventDefault(); dragover = true }}
+             ondragleave={() => dragover = false} ondrop={onDrop}
+             onkeydown={e => { if (e.key === 'Enter') fileInput.click() }}
+             onclick={() => fileInput.click()}>
+          <span class="dz-icon">&#8595;</span>
+          <span>Drag &amp; drop, or click to browse</span>
+          {#if fileList.length}<span class="dz-count">{fileList.length} file(s) selected</span>{/if}
+        </div>
+        <input type="file" multiple accept="image/*" bind:this={fileInput} onchange={onFiles} style="display:none" />
+      {:else}
+        <label class="field"><span>Folder on server</span>
+          <select bind:value={folder}>
+            <option value="">- choose -</option>
+            {#each folders as f}<option value={f}>{f}</option>{/each}
+          </select></label>
+        <button class="ghost" onclick={refreshFolders}>Reload folders</button>
+        <label class="checkrow"><input type="checkbox" bind:checked={settings.auto_load} /> Auto-load this folder on start</label>
+      {/if}
+      <button class="primary wide" onclick={loadStaged}
+              disabled={mode==='files' ? !fileList.length : !folder}>+ Load into gallery</button>
+    </div>
+
+    <div class="card">
+      <h3>Default settings</h3>
+      <label class="field"><span>Analysis mode</span>
+        <div class="segmented mode">
+          <button class:active={settings.mode==='auto'} onclick={() => settings.mode='auto'}>Auto</button>
+          <button class:active={settings.mode==='detection'} onclick={() => settings.mode='detection'}>Detection</button>
+          <button class:active={settings.mode==='density'} onclick={() => settings.mode='density'}>Heatmap</button>
+        </div></label>
+      <details><summary>Detection</summary>
+        <label class="field"><span>YOLO model</span>
+          <select bind:value={settings.model}>
+            {#each ['yolo11n.pt','yolo11s.pt','yolo11m.pt','yolo11l.pt','yolo11x.pt'] as m}
+              <option value={m}>{m}</option>{/each}</select></label>
+        <label class="field"><span>Confidence - {settings.conf}</span>
+          <input type="range" min="0.01" max="0.9" step="0.01" bind:value={settings.conf} /></label>
+        <label class="field"><span>Per-tile size - {settings.imgsz}</span>
+          <input type="range" min="640" max="2048" step="64" bind:value={settings.imgsz} /></label>
+        <label class="field"><span>Tile size - {settings.slice}</span>
+          <input type="range" min="256" max="1280" step="64" bind:value={settings.slice} /></label>
+        <label class="field"><span>Tile overlap - {settings.overlap}</span>
+          <input type="range" min="0" max="0.5" step="0.05" bind:value={settings.overlap} /></label>
+      </details>
+      <details><summary>Heatmap (density)</summary>
+        <label class="field"><span>Model</span>
+          <select bind:value={settings.density_model}
+            onchange={() => { const v = dmatrix[settings.density_model] || []; if (!v.includes(settings.density_weights)) settings.density_weights = v[0] }}>
+            {#each Object.keys(dmatrix) as m}<option value={m}>{m}</option>{/each}</select></label>
+        <label class="field"><span>Weights</span>
+          <select bind:value={settings.density_weights}>
+            {#each (dmatrix[settings.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
+        <label class="checkrow"><input type="checkbox" bind:checked={settings.full_res} /> Full-resolution</label>
+        <label class="field"><span>Heatmap scale (vmax) - {settings.heat_vmax}</span>
+          <input type="range" min="0.05" max="1.0" step="0.05" bind:value={settings.heat_vmax} />
+          <small class="hint">Lower = more intense (red sooner) &middot; Higher = cooler (needs denser crowd for red)</small></label>
+      </details>
+      <details><summary>Routing and device</summary>
+        <label class="field"><span>Density/detection ratio - {settings.ratio}</span>
+          <input type="range" min="1.5" max="15" step="0.5" bind:value={settings.ratio} /></label>
+        <label class="checkrow"><input type="checkbox" bind:checked={settings.use_gpu} /> Use GPU if available</label>
+      </details>
+      <details><summary>Output</summary>
+        <label class="field"><span>Save analyzed images to folder</span>
+          <input type="text" bind:value={settings.output_dir} placeholder="/home/dave/Progs/top-counter/output" /></label>
+        <small class="hint">Leave empty to keep results in temp only.</small>
+      </details>
+      <button class="ghost wide" onclick={applyToAll}>Apply settings to all images</button>
+      <button class="ghost wide" onclick={persist}>Save settings</button>
+    </div>
+
+    <div class="card">
+      <button class="primary wide big" onclick={analyzeAll} disabled={analyzing}>
+        {analyzing ? 'Analyzing...' : 'Analyze gallery'}</button>
+      <button class="ghost wide" onclick={clearAllAnalyses} disabled={!anyAnalyzed}>Delete all analyses</button>
+      <button class="ghost wide" onclick={removeAll} disabled={!images.length}>Remove all images</button>
+    </div>
+
+    <div class="card">
+      <h3>Models</h3>
+      <button class="ghost wide" onclick={downloadModels}
+        disabled={dl && dl.status !== 'complete'}>
+        {dl && dl.status !== 'complete' ? 'Downloading…' : '⬇ Download all models'}</button>
+      {#if dl}
+        <div class="dl-prog">
+          <div class="bar"><div class="fill" style="width:{dl.total ? (dl.done/dl.total*100):0}%"></div></div>
+          {#if dl.status === 'complete'}
+            <span class="muted small">All models ready ({dl.total}).</span>
+          {:else}
+            <span class="muted small">{dl.done}/{dl.total} · {dl.current}
+              {#if dl.size_mb}(~{dl.size_mb} MB){/if} · {dl.status}</span>
+            {#if dl.path}<span class="muted dl-path">{dl.path}</span>{/if}
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    <div class="card summary">
+      <h3>Linked location ({linkedAll.length})</h3>
+      {#if !linkedAll.length}
+        <p class="muted small">Tick "link to location" on images of the same place to see avg / min / max here.</p>
+      {:else if !linked.length}
+        <p class="muted small">{linkedAll.length} linked - analyze them to see stats.</p>
+      {:else}
+        <div class="stat-row">
+          <div class="stat det"><h4>Detection</h4>
+            {#if detStats}<span class="big-num">{detStats.avg}</span>
+              <span class="muted mm">{detStats.min}-{detStats.max}</span>{/if}</div>
+          <div class="stat dens"><h4>Heatmap</h4>
+            {#if densStats}<span class="big-num">{densStats.avg}</span>
+              <span class="muted mm">{densStats.min}-{densStats.max}</span>{/if}</div>
+        </div>
+      {/if}
+    </div>
+  </aside>
+
+  <section class="results">
+    <div class="gallery">
+      {#each images as img (img.id)}
+        <div class="tile" class:analyzing={current === img.id} class:islinked={img.linked}>
+          <div class="tile-img">
+            {#if img.analyzed && img.total > 1}
+              <div class="versions-top">
+                <button class="vbtn" onclick={() => gotoVersion(img, img.current - 2)} disabled={img.current<=1}>&lsaquo;</button>
+                <span>v{img.current}/{img.total}</span>
+                <button class="vbtn" onclick={() => gotoVersion(img, img.current)} disabled={img.current>=img.total}>&rsaquo;</button>
+              </div>
+            {/if}
+            <button class="img-btn" onclick={() => openLightbox(img)} title="Enlarge">
+              <img src={tileSrc(img)} alt={img.name}
+                onload={() => { imgLoading = { ...imgLoading, [img.id]: false } }} /></button>
+            {#if img.linked}<span class="link-tag">linked</span>{/if}
+            {#if img.analyzed && !img.error}
+              <button class="toggle-orig" onclick={(e) => { e.stopPropagation(); toggleOriginal(img.id) }}>
+                {img.showOriginal ? 'Show result' : 'Show original'}</button>{/if}
+            <button class="remove" onclick={() => removeImg(img.id)} title="Remove">x</button>
+          </div>
+          <div class="tile-progress">
+            <div class="bar"><div class="fill"
+              style="width:{(current === img.id || imgLoading[img.id]) ? 100 : 0}%; opacity:{(current === img.id || imgLoading[img.id]) ? 1 : 0}"></div></div>
+          </div>
+          <div class="tile-body">
+            <div class="tile-head">
+              <span class="fname" title={img.name}>{img.name}</span>
+              {#if img.analyzed && !img.error}
+                <span class="pill {img.method === 'detection' ? 'det' : 'dens'}">{label(img.method)} - {img.count}</span>
+              {:else if img.error}<span class="pill err" title={img.error}>error</span>
+              {:else}<span class="pill idle">queued</span>{/if}
+            </div>
+            <div class="segmented" class:disabled={!img.analyzed || img.error}>
+              <button class:active={img.method==='detection'}
+                disabled={!img.analyzed || img.error || img.det_count == null}
+                title={img.det_count == null ? 'Not computed in this analysis' : ''}
+                onclick={() => setMethodLocal(img.id,'detection')}>Detection</button>
+              <button class:active={img.method==='density'}
+                disabled={!img.analyzed || img.error || img.density_count == null}
+                title={img.density_count == null ? 'Not computed in this analysis' : ''}
+                onclick={() => setMethodLocal(img.id,'density')}>Heatmap</button>
+            </div>
+            {#if img.error}
+              <button class="primary wide" onclick={() => reanalyzeOne(img)}>Retry analysis</button>
+              <p class="muted small err-msg">{img.error}</p>
+            {/if}
+            <details class="tune">
+              <summary>Adjust ({img.local.mode || 'auto'})</summary>
+              <label class="field"><span>Mode</span>
+                <div class="segmented mode sm">
+                  <button class:active={img.local.mode==='auto'} onclick={() => img.local.mode='auto'}>Auto</button>
+                  <button class:active={img.local.mode==='detection'} onclick={() => img.local.mode='detection'}>Detection</button>
+                  <button class:active={img.local.mode==='density'} onclick={() => img.local.mode='density'}>Heatmap</button>
+                </div></label>
+              {#if img.local.mode === 'detection' || img.local.mode === 'auto'}
+                <label class="field"><span>Confidence - {img.local.conf}</span>
+                  <input type="range" min="0.01" max="0.9" step="0.01" bind:value={img.local.conf} /></label>
+                <label class="field"><span>Per-tile size - {img.local.imgsz}</span>
+                  <input type="range" min="640" max="2048" step="64" bind:value={img.local.imgsz} /></label>
+                <label class="field"><span>Tile size - {img.local.slice}</span>
+                  <input type="range" min="256" max="1280" step="64" bind:value={img.local.slice} /></label>
+              {/if}
+              {#if img.local.mode === 'density' || img.local.mode === 'auto'}
+                <label class="field"><span>Density model</span>
+                  <select bind:value={img.local.density_model}
+                    onchange={() => { const v = dmatrix[img.local.density_model] || []; if (!v.includes(img.local.density_weights)) img.local.density_weights = v[0] }}>
+                    {#each Object.keys(dmatrix) as m}<option value={m}>{m}</option>{/each}</select></label>
+                <label class="field"><span>Density weights</span>
+                  <select bind:value={img.local.density_weights}>
+                    {#each (dmatrix[img.local.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
+                <label class="field"><span>Heatmap scale - {img.local.heat_vmax}</span>
+                  <input type="range" min="0.05" max="1.0" step="0.05" bind:value={img.local.heat_vmax} /></label>
+              {/if}
+            </details>
+            <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}>Analyze</button>
+            <button class="ghost wide del-analysis" onclick={() => clearAnalysis(img)}
+                    disabled={!img.analyzed || img.error}>Delete analysis</button>
+            <label class="checkrow link-check">
+              <input type="checkbox" checked={img.linked} onchange={() => toggleLink(img.id)} /> link to location</label>
+          </div>
+        </div>
+      {/each}
+    </div>
+  </section>
+</main>
+
+{#if lightbox}
+  <div class="lightbox" role="presentation" onclick={() => lightbox = null}>
+    <div class="lightbox-inner" role="presentation" onclick={e => e.stopPropagation()}>
+      <div class="lightbox-bar">
+        <span><b>{lightbox.name}</b>
+          <span class="pill {lightbox.method === 'detection' ? 'det' : 'dens'}">{label(lightbox.method)} - {lightbox.count}</span></span>
+        <span class="row">
+          <button class="ghost" onclick={goFullscreen}>Fullscreen</button>
+          <button class="ghost" onclick={() => lightbox = null}>Close</button></span>
+      </div>
+      <img id="lightbox-img" src={lightbox.overlay} alt={lightbox.name} />
+    </div>
+  </div>
+{/if}
+
+<style>
+  .topbar { background: #131a25; padding: 14px 22px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); }
+  .logo { font-size: 28px; color: var(--accent); }
+  .topbar h1 { margin: 0; font-size: 19px; }
+  .topbar p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+  main { display: grid; grid-template-columns: 290px 1fr; gap: 18px; padding: 18px; align-items: start; }
+  .sidebar { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 18px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .wide { width: 100%; margin-top: 8px; }
+  .big { padding: 11px; font-size: 14px; }
+  .checkrow { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 7px; margin: 8px 0; }
+  .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; line-height: 1.4; }
+  .mode { margin-bottom: 12px; }
+  .dropzone { border: 1.5px dashed var(--line); border-radius: 11px; padding: 20px 14px; display: flex;
+    flex-direction: column; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; text-align: center; transition: .15s; cursor: pointer; }
+  .dropzone:hover, .dropzone.over { border-color: var(--accent); background: #1e2737; color: var(--ink); }
+  .dz-icon { font-size: 20px; } .dz-count { color: var(--accent); font-weight: 500; }
+  .status { color: var(--muted); min-height: 18px; font-size: 13px; }
+  .progress { margin-bottom: 14px; }
+  .progress .bar { height: 7px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .progress .fill { height: 100%; background: var(--accent); transition: width .25s; }
+  .progress span { font-size: 13px; color: var(--muted); }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px; }
+  .link-ctl { display: flex; align-items: center; gap: 8px; }
+  .summary .stat { border-radius: 11px; padding: 12px; border: 1px solid var(--line); margin-top: 10px; }
+  .summary .stat:first-of-type { margin-top: 6px; }
+  .stat.det { background: #1c2738; border-color: #314866; } .stat.dens { background: #2a2017; border-color: #5a3d28; }
+  .stat h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+  .big-num { font-size: 24px; font-weight: 700; margin: 2px 0; }
+  .stat.det .big-num { color: #8fb0d6; } .stat.dens .big-num { color: #e0a073; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 13px; overflow: hidden; transition: .2s; }
+  .tile.islinked { border-color: var(--dens); }
+  .tile.analyzing { border-color: var(--accent); box-shadow: 0 0 0 3px #5c7da340; }
+  .tile-img { position: relative; }
+  .versions-top { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2;
+    display: flex; align-items: center; gap: 8px; background: #000a; padding: 3px 8px; border-radius: 99px; font-size: 12px; color: #fff; }
+  .img-btn { padding: 0; border: none; background: none; width: 100%; cursor: zoom-in; display: block; }
+  .tile-img img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+  .remove { position: absolute; top: 8px; right: 8px; background: #000b; color: #fff; border: none; border-radius: 8px; padding: 4px 9px; }
+  .remove:hover { background: #c0392b; }
+  .toggle-orig { position: absolute; bottom: 8px; right: 8px; background: #000a; color: #fff; border: none;
+    border-radius: 8px; padding: 4px 9px; font-size: 11px; }
+  .toggle-orig:hover { background: var(--accent); }
+  .link-tag { position: absolute; top: 8px; left: 8px; background: var(--dens); color: #fff; font-size: 11px; padding: 2px 9px; border-radius: 99px; }
+  .tile-body { padding: 12px; }
+  .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .fname { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .pill { font-size: 11.5px; padding: 3px 10px; border-radius: 99px; color: #fff; white-space: nowrap; flex-shrink: 0; }
+  .pill.det { background: var(--det); } .pill.dens { background: var(--dens); }
+  .pill.idle { background: #586273; } .pill.err { background: #c0392b; }
+  .small { font-size: 12px; margin: 7px 0; } .muted { color: var(--muted); }
+  .vbtn { padding: 1px 8px; background: transparent; border: 1px solid #fff5; color: #fff; }
+  .segmented { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; margin-top: 4px; }
+  .segmented button { flex: 1; border: none; border-radius: 0; background: var(--panel-2); padding: 7px 0; font-size: 12.5px; color: var(--muted); }
+  .segmented button:hover { background: #283346; }
+  .segmented.mode button.active { background: var(--accent); color: #fff; }
+  .segmented:not(.mode) button.active:first-child { background: var(--det); color: #fff; }
+  .segmented:not(.mode) button.active:last-child { background: var(--dens); color: #fff; }
+  .tune { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
+  .tune summary { font-size: 12px; color: var(--muted); }
+  .link-check { margin-top: 9px; }
+  .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.9); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
+  .lightbox-inner { max-width: 96vw; max-height: 96vh; display: flex; flex-direction: column; gap: 10px; }
+  .lightbox-bar { display: flex; justify-content: space-between; align-items: center; color: #fff; gap: 12px; flex-wrap: wrap; }
+  .lightbox img { max-width: 96vw; max-height: 86vh; object-fit: contain; border-radius: 10px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .sidebar { position: static; } }
+
+  .control-panel { display: flex; flex-direction: column; gap: 8px; }
+  .cp-row { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+  .cp-count { font-weight: 600; }
+  .segmented-actions { display: flex; gap: 8px; }
+  .segmented-actions button { flex: 1; }
+  .exp { flex: 1; text-decoration: none; }
+  .control-panel .progress { margin: 4px 0 0; }
+  .control-panel .status { margin: 4px 0 0; }
+  .summary .stat-row { display: flex; gap: 10px; }
+  .summary .stat { flex: 1; border-radius: 9px; padding: 9px 11px; border: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 0; margin: 0; }
+  .summary .stat h4 { margin: 0 0 2px; }
+  .summary .big-num { font-size: 20px; line-height: 1.1; }
+  .summary .mm { font-size: 11px; }
+
+  .status-area { margin-top: 6px; }
+  .status-area .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .status-area .fill { height: 100%; background: var(--accent); transition: width .25s, opacity .2s; }
+  .status-text { display: block; height: 16px; line-height: 16px; margin-top: 5px;
+    font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .del-analysis { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  .del-analysis:hover { color: #e0a073; border-color: #5a3d28; }
+  button.ghost:disabled { opacity: .4; cursor: default; }
+  button.ghost:disabled:hover { background: transparent; border-color: var(--line); color: var(--muted); }
+  .segmented.disabled { opacity: .45; }
+  .segmented button:disabled { cursor: default; }
+  .segmented.sm button { padding: 5px 0; font-size: 11.5px; }
+  .dl-prog { margin-top: 8px; }
+  .dl-prog .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .dl-prog .fill { height: 100%; background: var(--accent); transition: width .3s; }
+  .dl-prog span { display: block; margin-top: 5px; }
+  .dl-path { font-size: 10px; word-break: break-all; opacity: .7; }
+  .tile-progress { height: 4px; }
+  .tile-progress .bar { height: 4px; background: transparent; overflow: hidden; }
+  .tile-progress .fill { height: 100%; background: var(--accent); transition: width .3s, opacity .2s;
+    animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: .5 } 50% { opacity: 1 } }
+  .err-msg { color: #e0a073; font-size: 11px; word-break: break-word; }
+</style>
