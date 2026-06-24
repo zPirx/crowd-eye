@@ -75,7 +75,7 @@
     status = 'Loading...'
     const items = await api.stage(files, fld)
     for (const it of items) images = [...images, seed(it)]
-    status = images.length + ' image(s) in gallery'
+    status = ''
   }
   async function loadStaged() {
     if (mode === 'files') { await doStage(fileList, ''); fileList = []; if (fileInput) fileInput.value = '' }
@@ -205,33 +205,11 @@
 
 <header class="topbar">
   <span class="logo">&#9676;</span>
-  <div><h1>Crowd Counter</h1>
-    <p>Detection + heatmap, auto-routed. Per-image tuning, version history, link for stats.</p></div>
+  <h1>Crowd Counter</h1>
 </header>
 
 <main>
   <aside class="sidebar">
-    <div class="card control-panel">
-      <div class="cp-row">
-        <span class="cp-count">{images.length} image(s)</span>
-        <span class="muted">{linkedAll.length} linked</span>
-      </div>
-      <div class="segmented-actions">
-        <button class="ghost" onclick={() => linkAll(true)}>Link all</button>
-        <button class="ghost" onclick={() => linkAll(false)}>Unlink all</button>
-      </div>
-      <div class="segmented-actions">
-        <a href={api.exportUrl('csv')} class="exp"><button class="ghost wide">CSV</button></a>
-        <a href={api.exportUrl('json')} class="exp"><button class="ghost wide">JSON</button></a>
-      </div>
-      <div class="status-area">
-        <div class="bar"><div class="fill"
-          style="width:{analyzing && progress.total ? (progress.done/progress.total*100):0}%;
-                 opacity:{analyzing ? 1 : 0}"></div></div>
-        <span class="status-text">{status}</span>
-      </div>
-    </div>
-
     <div class="card">
       <h3>Add images</h3>
       <div class="segmented mode">
@@ -312,13 +290,6 @@
     </div>
 
     <div class="card">
-      <button class="primary wide big" onclick={analyzeAll} disabled={analyzing}>
-        {analyzing ? 'Analyzing...' : 'Analyze gallery'}</button>
-      <button class="ghost wide" onclick={clearAllAnalyses} disabled={!anyAnalyzed}>Delete all analyses</button>
-      <button class="ghost wide" onclick={removeAll} disabled={!images.length}>Remove all images</button>
-    </div>
-
-    <div class="card">
       <h3>Models</h3>
       <button class="ghost wide" onclick={downloadModels}
         disabled={dl && dl.status !== 'complete'}>
@@ -357,6 +328,29 @@
   </aside>
 
   <section class="results">
+    <div class="gallery-header">
+      <div class="gh-left">
+        <span class="gh-count">{images.length}</span>
+        <span class="gh-label">image{images.length === 1 ? '' : 's'}</span>
+        {#if linkedAll.length}<span class="gh-linked">{linkedAll.length} linked</span>{/if}
+      </div>
+      <div class="gh-actions">
+        <button class="gh-btn primary" onclick={analyzeAll} disabled={analyzing}>
+          {analyzing ? 'Analyzing...' : 'Analyze gallery'}</button>
+        <button class="gh-btn" onclick={clearAllAnalyses} disabled={!anyAnalyzed}>Delete analyses</button>
+        <button class="gh-btn" onclick={removeAll} disabled={!images.length}>Remove all</button>
+        <span class="gh-sep"></span>
+        <button class="gh-btn" onclick={() => linkAll(true)} disabled={!images.length}>Link all</button>
+        <button class="gh-btn" onclick={() => linkAll(false)} disabled={!linkedAll.length}>Unlink</button>
+        <span class="gh-sep"></span>
+        <a href={api.exportUrl('csv')}><button class="gh-btn" disabled={!anyAnalyzed}>CSV</button></a>
+        <a href={api.exportUrl('json')}><button class="gh-btn" disabled={!anyAnalyzed}>JSON</button></a>
+      </div>
+      <div class="gh-progress" class:active={analyzing}>
+        <div class="fill" style="width:{analyzing && progress.total ? (progress.done/progress.total*100):0}%"></div>
+      </div>
+      <div class="gh-status">{status}</div>
+    </div>
     <div class="gallery">
       {#each images as img (img.id)}
         <div class="tile" class:analyzing={current === img.id} class:islinked={img.linked}>
@@ -459,10 +453,9 @@
 {/if}
 
 <style>
-  .topbar { background: #131a25; padding: 14px 22px; display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--line); }
-  .logo { font-size: 28px; color: var(--accent); }
-  .topbar h1 { margin: 0; font-size: 19px; }
-  .topbar p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+  .topbar { background: #131a25; padding: 9px 20px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+  .logo { font-size: 20px; color: var(--accent); }
+  .topbar h1 { margin: 0; font-size: 16px; font-weight: 600; }
   main { display: grid; grid-template-columns: 290px 1fr; gap: 18px; padding: 18px; align-items: start; }
   .sidebar { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 18px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -482,8 +475,8 @@
   .progress span { font-size: 13px; color: var(--muted); }
   .toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; flex-wrap: wrap; gap: 10px; }
   .link-ctl { display: flex; align-items: center; gap: 8px; }
-  .summary .stat { border-radius: 11px; padding: 12px; border: 1px solid var(--line); margin-top: 10px; }
-  .summary .stat:first-of-type { margin-top: 6px; }
+  .summary .stats, .summary .stat-row { display: flex; gap: 10px; margin-top: 8px; }
+  .summary .stat { flex: 1; border-radius: 11px; padding: 11px; border: 1px solid var(--line); margin: 0; }
   .stat.det { background: #1c2738; border-color: #314866; } .stat.dens { background: #2a2017; border-color: #5a3d28; }
   .stat h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; color: var(--muted); }
   .big-num { font-size: 24px; font-weight: 700; margin: 2px 0; }
@@ -564,4 +557,29 @@
     animation: pulse 1.2s ease-in-out infinite; }
   @keyframes pulse { 0%,100% { opacity: .5 } 50% { opacity: 1 } }
   .err-msg { color: #e0a073; font-size: 11px; word-break: break-word; }
+
+  .gallery-header { background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 14px 18px; margin-bottom: 16px;
+    display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto;
+    gap: 12px 20px; align-items: center; }
+  .gh-left { display: flex; align-items: baseline; gap: 8px; }
+  .gh-count { font-size: 26px; font-weight: 700; line-height: 1; color: var(--ink); }
+  .gh-label { font-size: 13px; color: var(--muted); }
+  .gh-linked { font-size: 12px; color: var(--dens); border: 1px solid #5a3d28;
+    background: #2a2017; padding: 2px 10px; border-radius: 99px; margin-left: 6px; }
+  .gh-actions { display: flex; align-items: center; gap: 8px; justify-self: end; flex-wrap: wrap; }
+  .gh-btn { font-size: 13px; padding: 8px 14px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--panel-2); color: var(--ink); transition: .15s; white-space: nowrap; }
+  .gh-btn:hover:not(:disabled) { border-color: var(--accent); background: #283346; }
+  .gh-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
+  .gh-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .gh-btn:disabled { opacity: .35; cursor: default; }
+  .gh-sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
+  .gh-progress { grid-column: 1 / -1; height: 4px; background: var(--line);
+    border-radius: 99px; overflow: hidden; opacity: 0; transition: opacity .2s; }
+  .gh-progress.active { opacity: 1; }
+  .gh-progress .fill { height: 100%; background: var(--accent); transition: width .25s; }
+  .gh-status { grid-column: 1 / -1; font-size: 12px; color: var(--muted);
+    height: 15px; line-height: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -6px; }
+  a { text-decoration: none; }
 </style>
