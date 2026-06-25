@@ -1,3 +1,5 @@
+# Crowd Counter
+
 Count people in overhead/aerial crowd photos using two complementary methods,
 auto-routed per image:
 
@@ -34,7 +36,7 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 - Python 3.10+ (tested on 3.14), a venv
 - Node.js 18+ and npm (for the frontend)
 - Optional: NVIDIA GPU + CUDA for fast inference (CPU works, slower)
-- tmux + Konsole for the split-view launcher (optional; falls back to windows)
+- Linux: tmux + Konsole for the split-view launcher (optional; falls back to windows)
 
 ## Install
 
@@ -49,31 +51,80 @@ pip install -r requirements.txt
 cd frontend && npm install && cd ..
 ```
 
-## Run
+## Run (Linux / macOS)
 
 ```bash
 ./start.sh          # backend :8000 + frontend :5173 in a tmux/Konsole split
 ```
 
-Open `http://localhost:5173` on the same machine, or `http://<host-ip>:5173`
-from a phone on the same network. Stop with `./stop.sh`.
+`start.sh` also **stops any already-running backend/frontend first**, so re-running
+it cleanly restarts both servers - you do not need to kill them by hand.
+
+Flags:
+
+```
+--no-reload       disable backend auto-reload (default: reload ON)
+--tabs            two separate Konsole windows instead of a tmux split
+                  (use this if you want plain scroll/copy without tmux)
+--skip-frontend   backend only
+```
+
+By default the two servers run as a split view in one Konsole window via tmux. If
+tmux is not installed it falls back to separate windows automatically. In the tmux
+split, hold **Shift** while selecting to copy with the terminal's own clipboard.
+
+Stop everything with `./stop.sh`.
+
+## Run (Windows)
+
+```bat
+start.bat
+```
+
+`start.bat` activates the venv and opens the backend (:8000) and frontend (:5173)
+in two separate console windows. Re-running it restarts both. Close the two windows
+to stop the servers.
+
+Windows notes:
+- No tmux/Konsole split - the two console windows are the equivalent.
+- Use `venv\Scripts\activate` (not `source venv/bin/activate`) if activating by hand.
+- A CUDA GPU still works; otherwise it runs on CPU.
+
+## Open the app
+
+After launch, open:
+
+- `http://localhost:5173` on the same machine, or
+- `http://<host-ip>:5173` from a phone on the same Wi-Fi network.
+
+Your browser may warn the page is **not secure** - that is expected for a local
+`http://` dev server on your own network and is safe to ignore. (It only means the
+connection is not encrypted, which does not matter on a private LAN.)
 
 First analysis downloads model weights into `models/`; or click **Download all
 models** in the UI to pre-fetch everything.
 
 ## Phone access from anywhere (Tailscale)
 
-Install Tailscale on the host and your phone, sign into the same account, then
-open `http://<host-tailscale-ip>:5173` from the phone. No ports exposed publicly.
+To reach the app off your home network without exposing any public ports:
+
+1. Install Tailscale on the host machine and on your phone.
+2. Sign both into the same Tailscale account.
+3. From the phone, open `http://<host-tailscale-ip>:5173`.
+
+Traffic stays inside your private Tailscale mesh - nothing is opened to the public
+internet.
 
 ## Project layout
 
 ```
 api.py            FastAPI backend (endpoints, persistence, routing)
 engine.py         model logic (detection, density, overlays, analyze)
-start.sh stop.sh  dev launchers
+start.sh stop.sh  dev launchers (Linux / macOS)
+start.bat         dev launcher (Windows)
 frontend/         Svelte app (src/App.svelte is the whole UI)
 examples/         sample crowd images (shown in the folder picker)
+assets/           README images
 models/           downloaded weights (yolo/, density/) - not in git
 .crowddata/       runtime cache + results - not in git
 settings.json     saved UI settings - not in git
