@@ -16,9 +16,22 @@ export async function stage(files, folder) {
   for (const f of files) fd.append('files', f)
   return (await (await fetch('/api/stage', { method: 'POST', body: fd })).json()).items
 }
-export async function analyzeOne(id, settings) {
+export async function analyzeOne(id, settings, commit = false) {
   const fd = new FormData(); fd.append('id', id); fd.append('settings', JSON.stringify(settings))
+  fd.append('commit', commit ? 'true' : 'false')
   return (await fetch('/api/analyze_one', { method: 'POST', body: fd })).json()
+}
+export async function commitPreview(id) {
+  const fd = new FormData(); fd.append('id', id)
+  return (await fetch('/api/commit_preview', { method: 'POST', body: fd })).json()
+}
+export async function selectCandidate(id, index) {
+  const fd = new FormData(); fd.append('id', id); fd.append('index', index)
+  return (await fetch('/api/select_candidate', { method: 'POST', body: fd })).json()
+}
+export async function discardPreview(id) {
+  const fd = new FormData(); fd.append('id', id)
+  return (await fetch('/api/discard_preview', { method: 'POST', body: fd })).json()
 }
 export async function selectVersion(id, index) {
   const fd = new FormData(); fd.append('id', id); fd.append('index', index)
@@ -41,3 +54,8 @@ export async function clearAllAnalyses() {
 }
 export async function clearAll() { return (await fetch('/api/clear', { method: 'POST' })).json() }
 export function exportUrl(fmt) { return `/api/export?fmt=${fmt}` }
+
+export async function optimize(id, settings) {
+  const fd = new FormData(); fd.append('id', id); fd.append('settings', JSON.stringify(settings))
+  return (await fetch('/api/optimize', { method: 'POST', body: fd })).json()
+}

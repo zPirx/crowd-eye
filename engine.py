@@ -211,6 +211,153 @@ def analyze(path, settings):
     }
 
 
+def _plateaus(curve, n, tol):
+    """Maximal anchor-windows where counts stay within +/-tol of window start."""
+    runs, i, L = [], 0, len(curve)
+    while i < L:
+        j = i + 1
+        while j < L and abs(curve[j]["count"] - curve[i]["count"]) <= tol:
+            j += 1
+        if j - i >= n:
+            runs.append((i, j)); i = j
+        else:
+            i += 1
+    return runs
+
+
+def _pick_winner(curve, method, pick, sw):
+    """Resolve winning conf from a cached curve. Pure math, no detection re-run."""
+    if len(curve) <= 1:
+        return curve[0]["conf"] if curve else 0.25
+    if method == "max":
+        # Favor more detections: highest count, tie-broken toward the stricter
+        # (higher) conf so we don't go lower than needed for that count.
+        return max(curve, key=lambda p: (p["count"], p["conf"]))["conf"]
+    if method == "plateau":
+        n = int(sw.get("plateau_n", 3)); tol = float(sw.get("plateau_tol", 2))
+        runs = _plateaus(curve, n, tol)
+        if not runs:
+            return curve[-1]["conf"]
+        if pick == "longest":
+            i, _ = max(runs, key=lambda r: r[1] - r[0])
+        else:
+            i, _ = runs[0]
+        return curve[i]["conf"]
+    slope_t = float(sw.get("knee_slope", 1.0))
+    for k in range(1, len(curve)):
+        dconf = curve[k]["conf"] - curve[k - 1]["conf"]
+        dcount = abs(curve[k]["count"] - curve[k - 1]["count"])
+        slope = (dcount / dconf) if dconf else 0.0
+        if slope <= slope_t:
+            return curve[k - 1]["conf"]
+    return curve[-1]["conf"]
+
+
+def sweep_optimize(path, settings):
+    """Detection confidence sweep (ROADMAP s8.1). Finds where the count
+    STABILIZES and picks it -- heuristic 'most stable', NOT ground truth.
+    Returns an analyze-shaped detection record + the full sweep curve."""
+    s = settings
+    sw = s.get("sweep", {})
+    lo = float(sw.get("range_lo", 0.01)); hi = float(sw.get("range_hi", 0.60))
+    step = abs(float(sw.get("step", 0.05))) or 0.05
+    if lo > hi:                 # tolerate a reversed range instead of crashing
+        lo, hi = hi, lo
+    lo = max(0.0, lo)
+    method = sw.get("method", "current"); pick = sw.get("pick", "lowest")
+    device = pick_device(s["use_gpu"])
+
+    confs, c = [], lo
+    while c <= hi + 1e-9:
+        confs.append(round(c, 4)); c += step
+    if not confs:              # degenerate range (lo == hi after rounding, etc.)
+        confs = [round(lo, 4)]
+
+    curve, cache = [], {}
+    for cf in confs:
+        preds = detect(path, s["model"], cf, s["imgsz"],
+                       s["slice"], s["overlap"], device)
+        try:
+            pk = packedness(preds)
+        except Exception:
+            pk = 0.0
+        cache[cf] = preds
+        curve.append({"conf": cf, "count": len(preds), "packedness": round(pk, 2)})
+
+    if method == "current":    # analysis only: keep the user's conf, just add the curve
+        cur = float(s.get("conf", 0.25))
+        win_conf = min(curve, key=lambda p: abs(p["conf"] - cur))["conf"]
+    else:
+        win_conf = _pick_winner(curve, method, pick, sw)
+    preds = cache.get(win_conf, next(iter(cache.values())))
+    try:
+        score = packedness(preds)
+    except Exception:
+        score = 0.0
+
+    return {
+        "file": Path(path).name, "path": str(path),
+        "auto_method": "detection", "method": "detection",
+        "det_count": len(preds), "density_count": None,
+        "packedness": round(score, 2), "ratio": None,
+        "heat_vmax": s.get("heat_vmax") or None,
+        "preds": preds, "dmap": None, "device": device,
+        "conf_used": win_conf,
+        "sweep": {"curve": curve, "winner_conf": win_conf,
+                  "method": method, "pick": pick},
+        "_cache": cache,   # popped by the API to pre-render per-conf candidates
+    }
+
+
+def density_combo(path, model_name, weights, full_res):
+    """Run ONE density model/weights combo. Returns a plain dict so it can be
+    streamed one at a time. dmap is kept for the consensus step."""
+    try:
+        cnt, dm = density(path, weights, full_res, model_name=model_name)
+        return {"model": model_name, "weights": weights, "count": cnt, "dmap": dm}
+    except Exception as e:
+        return {"model": model_name, "weights": weights, "count": None, "error": str(e)}
+
+
+def density_consensus(path, combos, settings):
+    """Build the median-consensus record from a list of density_combo() results.
+    No ground truth -> 'plausible', not exact. Renders the combo whose count is
+    closest to the median and reports the full spread so disagreement is visible."""
+    s = settings
+    ok = [c for c in combos if c.get("count") is not None]
+    if not ok:
+        raise RuntimeError("all density combos failed")
+    counts = sorted(c["count"] for c in ok)
+    n = len(counts)
+    median = counts[n // 2] if n % 2 else (counts[n // 2 - 1] + counts[n // 2]) / 2
+    winner = min(ok, key=lambda c: abs(c["count"] - median))
+
+    summary = {
+        "combos": [{"model": c["model"], "weights": c["weights"],
+                    "count": c.get("count"), "error": c.get("error")} for c in combos],
+        "median": round(float(median), 1), "min": counts[0], "max": counts[-1],
+        "n": n, "winner": {"model": winner["model"], "weights": winner["weights"]},
+    }
+    return {
+        "file": Path(path).name, "path": str(path),
+        "auto_method": "density", "method": "density",
+        "det_count": None, "density_count": winner["count"],
+        "packedness": 0, "ratio": None,
+        "heat_vmax": s.get("heat_vmax") or None,
+        "preds": None, "dmap": winner["dmap"], "device": pick_device(s["use_gpu"]),
+        "density_model": winner["model"], "density_weights": winner["weights"],
+        "density_sweep": summary,
+    }
+
+
+def sweep_density(path, settings):
+    """Run every valid density combo and take the median consensus (blocking)."""
+    full_res = settings.get("full_res", True)
+    combos = [density_combo(path, m, w, full_res)
+              for m, wl in DENSITY_MATRIX.items() for w in wl]
+    return density_consensus(path, combos, settings)
+
+
 def render_both(record):
     """Render available overlays; missing method falls back to original image."""
     from PIL import Image

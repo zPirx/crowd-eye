@@ -85,14 +85,30 @@ def load_manifest():
         STATE["items"][iid] = it
 
 
+def _save_overlay(img, iid, version, suffix):
+    # Display overlays are JPEG: ~10x smaller than PNG -> fast version switching.
+    img.save(OVERLAYS / f"{iid}_{version}_{suffix}.jpg", quality=85)
+
+
+def _save_dens_candidate(path, dmap, vmax, dest):
+    engine.density_overlay(path, dmap, vmax=vmax).save(dest, quality=85)
+
+
+def _overlay_url(iid, version, suffix):
+    # Prefer the new JPEG; fall back to any pre-existing PNG so old versions still load.
+    jpg = OVERLAYS / f"{iid}_{version}_{suffix}.jpg"
+    ext = "jpg" if jpg.exists() else "png"
+    return f"/files/overlays/{iid}_{version}_{suffix}.{ext}"
+
+
 def render_analysis(iid, idx):
     a = STATE["items"][iid]["analyses"][idx]
     rec = a["record"]
     if rec.get("method") == "error":
         return
     det_img, dens_img = engine.render_both(rec)
-    det_img.save(OVERLAYS / f"{iid}_{a['version']}_det.png")
-    dens_img.save(OVERLAYS / f"{iid}_{a['version']}_dens.png")
+    _save_overlay(det_img, iid, a["version"], "det")
+    _save_overlay(dens_img, iid, a["version"], "dens")
     od = STATE.get("output_dir")
     if od:
         try:
@@ -103,36 +119,86 @@ def render_analysis(iid, idx):
             print(f"[output] save failed: {e}")
 
 
+def render_preview(iid):
+    """Render the uncommitted preview to stable preview overlay files."""
+    pv = STATE["items"][iid].get("preview")
+    if not pv or pv["record"].get("method") == "error":
+        return
+    det_img, dens_img = engine.render_both(pv["record"])
+    _save_overlay(det_img, iid, "preview", "det")
+    _save_overlay(dens_img, iid, "preview", "dens")
+
+
+def _set_preview(iid, rec, s):
+    """Set the preview from a full record (with preds/dmap) and render its overlays."""
+    STATE["items"][iid]["preview"] = {"record": rec, "settings": s, "token": _tok()}
+    render_preview(iid)
+
+
+def _ensure_preview_original(iid, suffix):
+    """Make the 'other' preview overlay show the original (uncomputed method)."""
+    p = OVERLAYS / f"{iid}_preview_{suffix}.jpg"
+    if not p.exists():
+        try:
+            Image.open(STATE["items"][iid]["path"]).convert("RGB").save(p, quality=85)
+        except Exception:
+            pass
+
+
 def _slim_settings(s):
     return {k: s[k] for k in ("conf", "imgsz", "slice", "heat_vmax") if k in s}
 
 
-def public(iid):
-    it = STATE["items"][iid]
-    base = {"id": iid, "name": it["name"],
-            "thumb": f"/files/thumbs/{iid}.jpg",
-            "original": f"/api/original/{iid}",
-            "total": len(it["analyses"]), "current": it["current"] + 1,
-            "analyzed": len(it["analyses"]) > 0}
-    if not it["analyses"]:
-        base["settings"] = _slim_settings(DEFAULTS)
-        return base
-    a = it["analyses"][it["current"]]
-    rec = a["record"]
-    base["settings"] = _slim_settings(a["settings"])
-    if rec.get("method") == "error":
-        base["method"] = "error"; base["error"] = rec.get("error")
-        return base
+def _tok():
+    return uuid.uuid4().hex[:8]
+
+
+def _result_fields(iid, rec, version, token=None):
     suffix = "det" if rec["method"] == "detection" else "dens"
-    base.update({
+    q = f"?t={token}" if token else ""   # cache-bust the reused preview filenames
+    return {
         "method": rec["method"], "auto_method": rec.get("auto_method"),
         "det_count": rec.get("det_count"), "density_count": rec.get("density_count"),
         "count": engine.count_for(rec), "packedness": rec.get("packedness"),
         "ratio": rec.get("ratio"),
-        "overlay_det": f"/files/overlays/{iid}_{a['version']}_det.png",
-        "overlay_dens": f"/files/overlays/{iid}_{a['version']}_dens.png",
-        "overlay": f"/files/overlays/{iid}_{a['version']}_{suffix}.png",
-    })
+        "conf_used": rec.get("conf_used"),
+        "sweep": rec.get("sweep"),
+        "density_sweep": rec.get("density_sweep"),
+        "overlay_det": _overlay_url(iid, version, "det") + q,
+        "overlay_dens": _overlay_url(iid, version, "dens") + q,
+        "overlay": _overlay_url(iid, version, suffix) + q,
+    }
+
+
+def public(iid):
+    it = STATE["items"][iid]
+    pv = it.get("preview")
+    base = {"id": iid, "name": it["name"],
+            "thumb": f"/files/thumbs/{iid}.jpg",
+            "original": f"/api/original/{iid}",
+            "total": len(it["analyses"]), "current": it["current"] + 1,
+            "analyzed": len(it["analyses"]) > 0,
+            "has_preview": pv is not None, "is_preview": pv is not None}
+    # Show the uncommitted preview if there is one, else the current committed version.
+    token = None
+    if pv:
+        rec, version, sett = pv["record"], "preview", pv["settings"]
+        token = pv.get("token")
+    elif it["analyses"]:
+        a = it["analyses"][it["current"]]
+        rec, version, sett = a["record"], a["version"], a["settings"]
+    else:
+        base["settings"] = _slim_settings(DEFAULTS)
+        base["has_result"] = False
+        return base
+    base["settings"] = _slim_settings(sett)
+    if rec.get("method") == "error":
+        base["method"] = "error"; base["error"] = rec.get("error")
+        base["has_result"] = False
+        return base
+    base["has_result"] = True
+    base["has_candidates"] = it.get("candidates") is not None
+    base.update(_result_fields(iid, rec, version, token))
     return base
 
 
@@ -210,14 +276,120 @@ async def stage(folder: str = Form(""), files: list[UploadFile] = File(default=[
         except Exception:
             continue
         STATE["items"][iid] = {"id": iid, "path": str(p), "name": p.name,
-                               "analyses": [], "current": -1}
+                               "analyses": [], "current": -1,
+                               "preview": None, "candidates": None}
         added.append(public(iid))
     save_manifest()
     return {"items": added}
 
 
+@app.post("/api/optimize")
+async def optimize(id: str = Form(...), settings: str = Form(...)):
+    it = STATE["items"].get(id)
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    s = {**DEFAULTS, **json.loads(settings)}
+    try:
+        rec = engine.sweep_optimize(it["path"], s)
+    except Exception as e:
+        it["preview"] = {"record": {"file": it["name"], "method": "error",
+                                    "error": str(e)}, "settings": s, "token": _tok()}
+        it["candidates"] = None
+        save_manifest()
+        return public(id)
+    cache = rec.pop("_cache", {})
+    # Pre-render a detection overlay for EVERY swept confidence so clicking a
+    # bar later is an instant file-copy, not a re-run.
+    items = []
+    curve = rec.get("sweep", {}).get("curve", [])
+    for i, pt in enumerate(curve):
+        preds = cache.get(pt["conf"])
+        try:
+            img = (engine.detection_overlay(it["path"], preds) if preds is not None
+                   else Image.open(it["path"]).convert("RGB"))
+            img.save(OVERLAYS / f"{id}_candc_{i}.jpg", quality=85)
+        except Exception as e:
+            print("[cand] render failed:", e)
+        items.append({"conf": pt["conf"], "count": pt["count"],
+                      "method": "detection", "file": f"{id}_candc_{i}.jpg"})
+    it["candidates"] = {"kind": "conf", "settings": s, "items": items}
+    win = rec.get("conf_used")
+    s2 = {**s, "conf": win, "mode": "detection"} if win is not None else s
+    _set_preview(id, rec, s2)            # default preview = winner; explore via the bars
+    save_manifest()
+    return public(id)
+
+
+@app.post("/api/optimize_density")
+async def optimize_density(id: str = Form(...), settings: str = Form(...)):
+    """Stream per-combo progress (newline JSON), then persist the consensus and
+    emit the final public() payload on a {"phase":"complete"} line."""
+    from fastapi.responses import StreamingResponse
+    it = STATE["items"].get(id)
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    s = {**DEFAULTS, **json.loads(settings)}
+    targets = [(m, w) for m, wl in engine.DENSITY_MATRIX.items() for w in wl]
+    total = len(targets)
+
+    vmax = s.get("heat_vmax") or None
+
+    async def gen():
+        combos, items = [], []
+        for i, (m, w) in enumerate(targets):
+            yield json.dumps({"phase": "run", "done": i, "total": total,
+                              "current": f"{m}/{w}", "status": "running"}) + "\n"
+            res = await asyncio.to_thread(engine.density_combo, it["path"], m, w,
+                                          s.get("full_res", True))
+            combos.append(res)
+            # Pre-render this combo's overlay so it can be viewed/selected instantly.
+            overlay_url = None
+            if res.get("count") is not None and res.get("dmap") is not None:
+                dest = OVERLAYS / f"{id}_candd_{i}.jpg"
+                try:
+                    await asyncio.to_thread(_save_dens_candidate, it["path"],
+                                            res["dmap"], vmax, dest)
+                    overlay_url = "/files/overlays/" + dest.name + "?t=" + _tok()
+                except Exception as e:
+                    print("[cand] dens render failed:", e)
+            items.append({"model": m, "weights": w, "count": res.get("count"),
+                          "method": "density",
+                          "file": f"{id}_candd_{i}.jpg" if overlay_url else None})
+            yield json.dumps({"phase": "run", "done": i + 1, "total": total,
+                              "model": m, "weights": w, "count": res.get("count"),
+                              "error": res.get("error"), "overlay": overlay_url, "idx": i,
+                              "status": "done" if res.get("count") is not None else "failed"}) + "\n"
+        it["candidates"] = {"kind": "dens", "settings": s, "items": items}
+        try:
+            rec = engine.density_consensus(it["path"], combos, s)
+            win = rec["density_sweep"]["winner"]
+            s2 = {**s, "density_model": win["model"],
+                  "density_weights": win["weights"], "mode": "density"}
+            _set_preview(id, rec, s2)     # default preview = consensus winner
+        except Exception as e:
+            it["preview"] = {"record": {"file": it["name"], "method": "error",
+                                        "error": str(e)}, "settings": s, "token": _tok()}
+        save_manifest()
+        yield json.dumps({"phase": "complete", "done": total, "total": total,
+                          "result": public(id)}) + "\n"
+
+    return StreamingResponse(gen(), media_type="text/plain")
+
+
+def _commit_record(it, iid, rec, s):
+    """Append a record to history as a new version and render its overlays."""
+    version = len(it["analyses"])
+    it["analyses"].append({"version": version, "record": rec, "settings": s})
+    it["current"] = len(it["analyses"]) - 1
+    it["preview"] = None
+    it["candidates"] = None
+    render_analysis(iid, it["current"])
+
+
 @app.post("/api/analyze_one")
-async def analyze_one(id: str = Form(...), settings: str = Form(...)):
+async def analyze_one(id: str = Form(...), settings: str = Form(...),
+                      commit: str = Form("false")):
+    """commit=true -> straight into history (batch). commit=false -> preview only."""
     it = STATE["items"].get(id)
     if not it:
         return JSONResponse({"error": "unknown id"}, status_code=404)
@@ -226,11 +398,90 @@ async def analyze_one(id: str = Form(...), settings: str = Form(...)):
         rec = engine.analyze(it["path"], s)
     except Exception as e:
         rec = {"file": it["name"], "method": "error", "error": str(e)}
-    version = len(it["analyses"])
-    it["analyses"].append({"version": version, "record": rec, "settings": s})
-    it["current"] = len(it["analyses"]) - 1
-    render_analysis(id, it["current"])
+    if commit.lower() == "true":
+        _commit_record(it, id, rec, s)
+    else:
+        it["candidates"] = None
+        _set_preview(id, rec, s)
     save_manifest()
+    return public(id)
+
+
+@app.post("/api/commit_preview")
+async def commit_preview(id: str = Form(...)):
+    """Add the current preview to history by COPYING its overlay files to a new
+    version (no re-render), and save the shown method to the output folder."""
+    it = STATE["items"].get(id)
+    if not it or not it.get("preview"):
+        return JSONResponse({"error": "no preview"}, status_code=400)
+    rec = it["preview"]["record"]
+    if rec.get("method") == "error":
+        return JSONResponse({"error": "preview is an error"}, status_code=400)
+    version = len(it["analyses"])
+    for suffix in ("det", "dens"):
+        src = OVERLAYS / f"{id}_preview_{suffix}.jpg"
+        if src.exists():
+            shutil.copyfile(src, OVERLAYS / f"{id}_{version}_{suffix}.jpg")
+    slim = {k: v for k, v in rec.items() if k not in ("preds", "dmap", "_cache")}
+    it["analyses"].append({"version": version, "record": slim,
+                           "settings": it["preview"]["settings"]})
+    it["current"] = len(it["analyses"]) - 1
+    it["preview"] = None; it["candidates"] = None
+    od = STATE.get("output_dir")
+    if od:
+        try:
+            suffix = "det" if slim["method"] == "detection" else "dens"
+            srcv = OVERLAYS / f"{id}_{version}_{suffix}.jpg"
+            outp = Path(od); outp.mkdir(parents=True, exist_ok=True)
+            if srcv.exists():
+                shutil.copyfile(srcv, outp / it["name"])
+        except Exception as e:
+            print(f"[output] save failed: {e}")
+    save_manifest()
+    return public(id)
+
+
+@app.post("/api/select_candidate")
+async def select_candidate(id: str = Form(...), index: int = Form(...)):
+    """Instantly switch the preview to a pre-rendered sweep candidate (file copy,
+    no inference). index is the position in the sweep curve / combo list."""
+    it = STATE["items"].get(id)
+    cand = it.get("candidates") if it else None
+    if not cand or not (0 <= index < len(cand["items"])):
+        return JSONResponse({"error": "no candidate"}, status_code=400)
+    item = cand["items"][index]; s = dict(cand["settings"])
+    src = OVERLAYS / item["file"] if item.get("file") else None
+    if cand["kind"] == "conf":
+        if src and src.exists():
+            shutil.copyfile(src, OVERLAYS / f"{id}_preview_det.jpg")
+        _ensure_preview_original(id, "dens")
+        rec = {"file": it["name"], "path": it["path"],
+               "method": "detection", "auto_method": "detection",
+               "det_count": item["count"], "density_count": None,
+               "packedness": 0, "ratio": None}
+        s = {**s, "conf": item["conf"], "mode": "detection"}
+    else:
+        if src and src.exists():
+            shutil.copyfile(src, OVERLAYS / f"{id}_preview_dens.jpg")
+        _ensure_preview_original(id, "det")
+        rec = {"file": it["name"], "path": it["path"],
+               "method": "density", "auto_method": "density",
+               "det_count": None, "density_count": item["count"],
+               "packedness": 0, "ratio": None,
+               "density_model": item["model"], "density_weights": item["weights"]}
+        s = {**s, "density_model": item["model"],
+             "density_weights": item["weights"], "mode": "density"}
+    it["preview"] = {"record": rec, "settings": s, "token": _tok()}
+    save_manifest()
+    return public(id)
+
+
+@app.post("/api/discard_preview")
+async def discard_preview(id: str = Form(...)):
+    it = STATE["items"].get(id)
+    if it:
+        it["preview"] = None; it["candidates"] = None
+        save_manifest()
     return public(id)
 
 
@@ -239,6 +490,7 @@ async def select_version(id: str = Form(...), index: int = Form(...)):
     it = STATE["items"].get(id)
     if it and 0 <= index < len(it["analyses"]):
         it["current"] = index
+        it["preview"] = None; it["candidates"] = None   # selecting a saved version drops preview
         save_manifest()
     return public(id)
 
@@ -246,10 +498,15 @@ async def select_version(id: str = Form(...), index: int = Form(...)):
 @app.post("/api/override")
 async def override(id: str = Form(...), method: str = Form(...)):
     it = STATE["items"].get(id)
-    if it and it["analyses"]:
-        a = it["analyses"][it["current"]]
-        if a["record"].get("method") != "error":
-            a["record"]["method"] = method
+    if it:
+        # Apply to whatever is currently shown: the preview if any, else the version.
+        rec = None
+        if it.get("preview"):
+            rec = it["preview"]["record"]
+        elif it["analyses"]:
+            rec = it["analyses"][it["current"]]["record"]
+        if rec is not None and rec.get("method") != "error":
+            rec["method"] = method
             save_manifest()
     return public(id)
 
@@ -275,6 +532,7 @@ async def clear_analysis(id: str = Form(...)):
     if it:
         it["analyses"] = []
         it["current"] = -1
+        it["preview"] = None; it["candidates"] = None
         save_manifest()
         return public(id)
     return JSONResponse({"error": "unknown id"}, status_code=404)
@@ -286,6 +544,7 @@ async def clear_all_analyses():
     for it in STATE["items"].values():
         it["analyses"] = []
         it["current"] = -1
+        it["preview"] = None; it["candidates"] = None
     save_manifest()
     return {"ok": True, "items": [public(iid) for iid in STATE["items"]]}
 

@@ -7,6 +7,7 @@
     mode: 'auto', density_model: 'DM-Count', density_weights: 'QNRF', full_res: true, threshold: 0.35, use_gpu: true,
     ratio: 5.0, heat_vmax: 0.3, output_dir: '', auto_load: true,
   })
+  const DEFAULT_SWEEP = { range_lo: 0.01, range_hi: 0.6, step: 0.05, method: 'current', pick: 'lowest' }
   let mode = $state('files')
   let fileList = $state([])
   let folder = $state('')
@@ -40,7 +41,11 @@
              local: { conf: it.settings?.conf ?? settings.conf,
                       imgsz: it.settings?.imgsz ?? settings.imgsz,
                       slice: it.settings?.slice ?? settings.slice,
-                      heat_vmax: it.settings?.heat_vmax ?? settings.heat_vmax } }
+                      heat_vmax: it.settings?.heat_vmax ?? settings.heat_vmax,
+                      density_model: it.settings?.density_model ?? settings.density_model,
+                      density_weights: it.settings?.density_weights ?? settings.density_weights,
+                      mode: it.settings?.mode ?? settings.mode ?? 'auto',
+                      sweep: { ...DEFAULT_SWEEP, ...(it.settings?.sweep || {}) } } }
   }
 
   onMount(async () => {
@@ -68,7 +73,8 @@
     return { ...it, linked: false, showOriginal: false,
              local: { conf: settings.conf, imgsz: settings.imgsz,
                       slice: settings.slice, heat_vmax: settings.heat_vmax,
-                      density_model: settings.density_model, density_weights: settings.density_weights, mode: settings.mode || 'auto' } }
+                      density_model: settings.density_model, density_weights: settings.density_weights,
+                      mode: settings.mode || 'auto', sweep: { ...DEFAULT_SWEEP } } }
   }
   function onFiles(e) { fileList = Array.from(e.target.files) }
   async function doStage(files, fld) {
@@ -93,7 +99,7 @@
     analyzing = true; progress = { done: 0, total: images.length }
     for (const img of images) {
       current = img.id; status = 'Analyzing ' + (progress.done + 1) + '/' + progress.total + ': ' + img.name
-      const res = await api.analyzeOne(img.id, effSettings(img))
+      const res = await api.analyzeOne(img.id, effSettings(img), true)
       if (res && res.error === 'unknown id') {
         analyzing = false; current = null
         status = 'Session was reset - reloading gallery...'
@@ -119,6 +125,118 @@
     current = null; status = ''
   }
 
+  async function optimizeOne(img) {
+    // Confidence analysis: sweep conf across the range and chart count vs conf.
+    current = img.id; status = 'Analyzing confidence for ' + img.name + '...'
+    let res = await api.optimize(img.id, effSettings(img))
+    if (res && res.error === 'unknown id') {
+      current = null
+      status = 'Session was reset - reloading gallery...'
+      await resyncGallery()
+      return
+    }
+    imgLoading = { ...imgLoading, [img.id]: true }
+    images = images.map(i => {
+      if (i.id !== img.id) return i
+      const local = { ...i.local }
+      if (res.conf_used != null) { local.conf = res.conf_used; local.mode = 'detection' }
+      return { ...i, ...res, local, _curve: res.sweep || i._curve }
+    })
+    current = null
+    status = res.conf_used != null
+      ? 'Confidence analyzed for ' + img.name + ' - click a bar to choose a confidence'
+      : (res.error ? 'Confidence analysis failed: ' + res.error : '')
+  }
+
+  function barH(count, items) {
+    const max = Math.max(1, ...items.map(p => p.count || 0))
+    return Math.round((count || 0) / max * 100)
+  }
+  async function applyConf(img, idx, conf) {
+    // Instant: switch to the pre-rendered candidate for this confidence (no re-run).
+    img.local.conf = conf; img.local.mode = 'detection'
+    const res = await api.selectCandidate(img.id, idx)
+    if (res && res.error) { status = res.error; return }
+    images = images.map(i => i.id === img.id ? { ...i, ...res, _live: null } : i)
+  }
+  async function applyDensity(img, idx, model, weights) {
+    // Instant: switch to the pre-rendered candidate for this model/weights combo.
+    img.local.density_model = model; img.local.density_weights = weights; img.local.mode = 'density'
+    const res = await api.selectCandidate(img.id, idx)
+    if (res && res.error) { status = res.error; return }
+    images = images.map(i => i.id === img.id ? { ...i, ...res, _live: null } : i)
+  }
+  async function commitToHistory(img) {
+    const res = await api.commitPreview(img.id)
+    if (res && res.error) { status = res.error; return }
+    images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+    status = 'Added to history (v' + res.current + ')'
+  }
+  async function dropPreview(img) {
+    const res = await api.discardPreview(img.id)
+    images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+    status = 'Preview discarded'
+  }
+
+  function setDense(id, patch) {
+    images = images.map(i => i.id === id ? { ...i, _dense: { ...(i._dense || { combos: [] }), ...patch } } : i)
+  }
+  async function optimizeDensityOne(img) {
+    // Heatmap model analysis: stream each combo as it finishes, chart them.
+    current = img.id
+    status = 'Analyzing heatmap models for ' + img.name + '...'
+    setDense(img.id, { running: true, done: 0, total: 0, current: '', combos: [] })
+    const fd = new FormData()
+    fd.append('id', img.id); fd.append('settings', JSON.stringify(effSettings(img)))
+    const resp = await fetch('/api/optimize_density', { method: 'POST', body: fd })
+    const reader = resp.body.getReader(); const dec = new TextDecoder()
+    let buf = '', final = null
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buf += dec.decode(value, { stream: true })
+      const lines = buf.split('\n'); buf = lines.pop()
+      for (const ln of lines) {
+        if (!ln.trim()) continue
+        let m; try { m = JSON.parse(ln) } catch { continue }
+        if (m.error === 'unknown id') {
+          current = null; status = 'Session was reset - reloading gallery...'
+          await resyncGallery(); return
+        }
+        if (m.phase === 'complete') { final = m.result; continue }
+        const cur = m.current || (m.model ? m.model + '/' + m.weights : '')
+        if (m.status === 'done' || m.status === 'failed') {
+          const im = images.find(i => i.id === img.id)
+          const combos = [...(im?._dense?.combos || []),
+                          { model: m.model, weights: m.weights, count: m.count, error: m.error, overlay: m.overlay }]
+          images = images.map(i => i.id === img.id
+            ? { ...i, _dense: { ...(i._dense || { combos: [] }), done: m.done, total: m.total, current: cur, running: true, combos },
+                _live: m.overlay || i._live }   // show this combo's overlay as it lands
+            : i)
+          status = 'Heatmap models ' + m.done + '/' + m.total + ' · ' + cur +
+                   (m.count != null ? ' → ' + m.count : ' (failed)')
+        } else {
+          setDense(img.id, { done: m.done, total: m.total, current: cur })
+          status = 'Heatmap models ' + m.done + '/' + m.total + ' · testing ' + cur + '…'
+        }
+      }
+    }
+    if (final) {
+      imgLoading = { ...imgLoading, [img.id]: true }
+      images = images.map(i => {
+        if (i.id !== img.id) return i
+        const local = { ...i.local }
+        const w = final.density_sweep?.winner
+        if (w) { local.density_model = w.model; local.density_weights = w.weights; local.mode = 'density' }
+        return { ...i, ...final, local, _dense: { ...(i._dense || {}), running: false }, _live: null }
+      })
+      const ds = final.density_sweep
+      status = ds
+        ? 'Heatmap consensus for ' + img.name + ': median ' + ds.median + ' (' + ds.min + '–' + ds.max + ') - click a bar to pick a model'
+        : (final.error ? 'Heatmap analysis failed: ' + final.error : '')
+    }
+    current = null
+  }
   async function resyncGallery() {
     // Rebuild gallery from whatever the backend currently has.
     try {
@@ -192,13 +310,15 @@
   }
   async function persist() { await api.saveSettings(settings); await api.setOutput(settings.output_dir); status = 'Settings saved' }
   async function refreshFolders() { folders = await api.getFolders() }
-  function openLightbox(i) { if (i.analyzed && i.overlay) lightbox = { ...i } }
+  function openLightbox(i) { if (i.has_result && i.overlay) lightbox = { ...i } }
   function goFullscreen() {
     const el = document.getElementById('lightbox-img')
     if (el && el.requestFullscreen) el.requestFullscreen()
   }
   function tileSrc(img) {
-    if (img.showOriginal || !img.analyzed || !img.overlay) return img.original
+    if (img.showOriginal) return img.original
+    if (img._live) return img._live          // live candidate during a sweep
+    if (!img.has_result || !img.overlay) return img.original
     return img.overlay
   }
 </script>
@@ -366,9 +486,10 @@
               <img src={tileSrc(img)} alt={img.name}
                 onload={() => { imgLoading = { ...imgLoading, [img.id]: false } }} /></button>
             {#if img.linked}<span class="link-tag">linked</span>{/if}
-            {#if img.analyzed && !img.error}
+            {#if img.has_result}
               <button class="toggle-orig" onclick={(e) => { e.stopPropagation(); toggleOriginal(img.id) }}>
                 {img.showOriginal ? 'Show result' : 'Show original'}</button>{/if}
+            {#if img.is_preview}<span class="preview-tag">preview · unsaved</span>{/if}
             <button class="remove" onclick={() => removeImg(img.id)} title="Remove">x</button>
           </div>
           <div class="tile-progress">
@@ -378,18 +499,18 @@
           <div class="tile-body">
             <div class="tile-head">
               <span class="fname" title={img.name}>{img.name}</span>
-              {#if img.analyzed && !img.error}
+              {#if img.has_result}
                 <span class="pill {img.method === 'detection' ? 'det' : 'dens'}">{label(img.method)} - {img.count}</span>
               {:else if img.error}<span class="pill err" title={img.error}>error</span>
               {:else}<span class="pill idle">queued</span>{/if}
             </div>
-            <div class="segmented" class:disabled={!img.analyzed || img.error}>
+            <div class="segmented" class:disabled={!img.has_result}>
               <button class:active={img.method==='detection'}
-                disabled={!img.analyzed || img.error || img.det_count == null}
+                disabled={!img.has_result || img.det_count == null}
                 title={img.det_count == null ? 'Not computed in this analysis' : ''}
                 onclick={() => setMethodLocal(img.id,'detection')}>Detection</button>
               <button class:active={img.method==='density'}
-                disabled={!img.analyzed || img.error || img.density_count == null}
+                disabled={!img.has_result || img.density_count == null}
                 title={img.density_count == null ? 'Not computed in this analysis' : ''}
                 onclick={() => setMethodLocal(img.id,'density')}>Heatmap</button>
             </div>
@@ -399,15 +520,43 @@
             {/if}
             <details class="tune">
               <summary>Adjust ({img.local.mode || 'auto'})</summary>
-              <label class="field"><span>Mode</span>
-                <div class="segmented mode sm">
-                  <button class:active={img.local.mode==='auto'} onclick={() => img.local.mode='auto'}>Auto</button>
-                  <button class:active={img.local.mode==='detection'} onclick={() => img.local.mode='detection'}>Detection</button>
-                  <button class:active={img.local.mode==='density'} onclick={() => img.local.mode='density'}>Heatmap</button>
-                </div></label>
               {#if img.local.mode === 'detection' || img.local.mode === 'auto'}
                 <label class="field"><span>Confidence - {img.local.conf}</span>
                   <input type="range" min="0.01" max="0.9" step="0.01" bind:value={img.local.conf} /></label>
+                <button class="ghost wide auto-tune" onclick={() => optimizeOne(img)}
+                        disabled={current === img.id}>
+                  {current === img.id ? 'Analyzing…' : 'Analyze confidence'}</button>
+                {#if img._curve?.curve}
+                  <div class="sweep-curve">
+                    {#each img._curve.curve as pt, i}
+                      <button type="button" class="sweep-pt"
+                              class:win={pt.conf === img._curve.winner_conf}
+                              class:cur={pt.conf === img.local.conf}
+                              onclick={() => applyConf(img, i, pt.conf)}
+                              title={'conf ' + pt.conf + ' → ' + pt.count + ' found (click to use)'}>
+                        <span class="sp-bar" style="height:{barH(pt.count, img._curve.curve)}%"></span>
+                        <span class="sp-conf">{pt.conf}</span>
+                      </button>
+                    {/each}
+                  </div>
+                  <small class="hint">Bars = confidences tested · height = people found · <b>click a bar to use it</b>. Filled = current confidence. Lower finds more (but double-counts); higher misses people.</small>
+                {/if}
+                <details class="tune auto-tune-settings">
+                  <summary>Confidence sweep settings</summary>
+                  <label class="field"><span>Range low - {img.local.sweep.range_lo}</span>
+                    <input type="range" min="0.01" max="0.9" step="0.01" bind:value={img.local.sweep.range_lo} /></label>
+                  <label class="field"><span>Range high - {img.local.sweep.range_hi}</span>
+                    <input type="range" min="0.01" max="0.9" step="0.01" bind:value={img.local.sweep.range_hi} /></label>
+                  <label class="field"><span>Step - {img.local.sweep.step}</span>
+                    <input type="range" min="0.01" max="0.2" step="0.01" bind:value={img.local.sweep.step} /></label>
+                  <label class="field"><span>Method</span>
+                    <div class="segmented mode sm">
+                      <button class:active={img.local.sweep.method==='current'} onclick={() => img.local.sweep.method='current'}>Current</button>
+                      <button class:active={img.local.sweep.method==='knee'} onclick={() => img.local.sweep.method='knee'}>Knee</button>
+                      <button class:active={img.local.sweep.method==='max'} onclick={() => img.local.sweep.method='max'}>Most</button>
+                    </div></label>
+                  <small class="hint">Current = keep your confidence, just chart the sweep · Knee = where the count flattens · Most = lowest conf (max boxes).</small>
+                </details>
                 <label class="field"><span>Per-tile size - {img.local.imgsz}</span>
                   <input type="range" min="640" max="2048" step="64" bind:value={img.local.imgsz} /></label>
                 <label class="field"><span>Tile size - {img.local.slice}</span>
@@ -423,11 +572,48 @@
                     {#each (dmatrix[img.local.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
                 <label class="field"><span>Heatmap scale - {img.local.heat_vmax}</span>
                   <input type="range" min="0.05" max="1.0" step="0.05" bind:value={img.local.heat_vmax} /></label>
+                <button class="ghost wide auto-tune" onclick={() => optimizeDensityOne(img)}
+                        disabled={current === img.id}
+                        title="Runs every density model/weights combo - slow, may download weights">
+                  {current === img.id ? 'Analyzing models…' : 'Analyze heatmap models'}</button>
+                {#if img._dense?.combos?.length}
+                  <div class="sweep-curve dense-curve">
+                    {#each img._dense.combos as c, i}
+                      <button type="button" class="sweep-pt"
+                              class:win={img.density_sweep && c.model === img.density_sweep.winner.model && c.weights === img.density_sweep.winner.weights}
+                              class:cur={c.model === img.local.density_model && c.weights === img.local.density_weights}
+                              class:failed={c.error}
+                              disabled={!!c.error}
+                              onclick={() => applyDensity(img, i, c.model, c.weights)}
+                              title={c.error ? c.model + '/' + c.weights + ' failed: ' + c.error : c.model + '/' + c.weights + ' → ' + c.count + ' (click to use)'}>
+                        <span class="sp-bar" style="height:{barH(c.count, img._dense.combos)}%"></span>
+                        <span class="sp-conf">{c.model[0]}{c.weights[2] ?? c.weights[0]}</span>
+                      </button>
+                    {/each}
+                  </div>
+                  <small class="hint">
+                    {#if img._dense.running}Testing {img._dense.current}… ({img._dense.done}/{img._dense.total})
+                    {:else if img.density_sweep}Consensus median {img.density_sweep.median} · range {img.density_sweep.min}–{img.density_sweep.max} across {img.density_sweep.n} models · <b>click a bar to pick a model</b>{/if}
+                  </small>
+                {/if}
               {/if}
             </details>
-            <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}>Analyze</button>
+            <div class="segmented mode sm tile-mode">
+              <button class:active={img.local.mode==='auto'} onclick={() => img.local.mode='auto'}>Auto</button>
+              <button class:active={img.local.mode==='detection'} onclick={() => img.local.mode='detection'}>Detection</button>
+              <button class:active={img.local.mode==='density'} onclick={() => img.local.mode='density'}>Heatmap</button>
+            </div>
+            <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}
+                    disabled={current === img.id}>
+              {current === img.id ? 'Analyzing…' : (img.has_result ? 'Re-analyze (preview)' : 'Analyze')}</button>
+            {#if img.has_preview}
+              <div class="preview-actions">
+                <button class="primary commit" onclick={() => commitToHistory(img)}>✓ Add to history</button>
+                <button class="ghost" onclick={() => dropPreview(img)}>Discard</button>
+              </div>
+            {/if}
             <button class="ghost wide del-analysis" onclick={() => clearAnalysis(img)}
-                    disabled={!img.analyzed || img.error}>Delete analysis</button>
+                    disabled={!img.analyzed}>Delete history</button>
             <label class="checkrow link-check">
               <input type="checkbox" checked={img.linked} onchange={() => toggleLink(img.id)} /> link to location</label>
           </div>
@@ -497,7 +683,7 @@
   .toggle-orig:hover { background: var(--accent); }
   .link-tag { position: absolute; top: 8px; left: 8px; background: var(--dens); color: #fff; font-size: 11px; padding: 2px 9px; border-radius: 99px; }
   .tile-body { padding: 12px; }
-  .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
   .fname { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
   .pill { font-size: 11.5px; padding: 3px 10px; border-radius: 99px; color: #fff; white-space: nowrap; flex-shrink: 0; }
   .pill.det { background: var(--det); } .pill.dens { background: var(--dens); }
@@ -508,9 +694,10 @@
   .segmented button { flex: 1; border: none; border-radius: 0; background: var(--panel-2); padding: 7px 0; font-size: 12.5px; color: var(--muted); }
   .segmented button:hover { background: #283346; }
   .segmented.mode button.active { background: var(--accent); color: #fff; }
+  .segmented:not(.mode) button { padding: 6px 0; }
   .segmented:not(.mode) button.active:first-child { background: var(--det); color: #fff; }
   .segmented:not(.mode) button.active:last-child { background: var(--dens); color: #fff; }
-  .tune { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 6px; }
+  .tune { margin-top: 10px; padding-top: 6px; }
   .tune summary { font-size: 12px; color: var(--muted); }
   .link-check { margin-top: 9px; }
   .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.9); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
@@ -539,6 +726,25 @@
   .status-area .fill { height: 100%; background: var(--accent); transition: width .25s, opacity .2s; }
   .status-text { display: block; height: 16px; line-height: 16px; margin-top: 5px;
     font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .auto-tune { margin-top: 6px; font-size: 12px; }
+  .sweep-curve { display: flex; gap: 2px; align-items: flex-end; height: 52px; margin-top: 8px; }
+  .sweep-pt { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+    gap: 2px; background: none; border: none; padding: 0; height: 100%; cursor: pointer; }
+  .sp-bar { width: 100%; min-height: 2px; background: var(--panel-2);
+    border: 1px solid var(--line); border-bottom: none; border-radius: 3px 3px 0 0; transition: .15s; }
+  .sweep-pt:hover .sp-bar { background: var(--accent); border-color: var(--accent); }
+  .sweep-pt.win .sp-bar { border-color: var(--accent); border-width: 2px; }
+  .sweep-pt.cur .sp-bar { background: var(--det); border-color: var(--det); }
+  .dense-curve .sweep-pt.cur .sp-bar { background: var(--dens); border-color: var(--dens); }
+  .sweep-pt.failed .sp-bar { background: #3a2222; border-color: #5a3030; opacity: .5; }
+  .sweep-pt:disabled { cursor: default; }
+  .sp-conf { font-size: 8px; color: var(--muted); line-height: 1; }
+  .tile-mode { margin-top: 10px; }
+  .preview-tag { position: absolute; bottom: 8px; left: 8px; background: var(--accent); color: #fff;
+    font-size: 10px; padding: 2px 8px; border-radius: 99px; letter-spacing: .02em; }
+  .preview-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .preview-actions .commit { flex: 1; }
+  .preview-actions button { padding: 8px 10px; font-size: 12.5px; }
   .del-analysis { margin-top: 6px; font-size: 12px; color: var(--muted); }
   .del-analysis:hover { color: #e0a073; border-color: #5a3d28; }
   button.ghost:disabled { opacity: .4; cursor: default; }
