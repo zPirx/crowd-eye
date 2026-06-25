@@ -33,10 +33,47 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 
 ## Requirements
 
-- Python 3.10+ (tested on 3.14), a venv
+- Python 3.10+ (tested on 3.14)
 - Node.js 18+ and npm (for the frontend)
 - Optional: NVIDIA GPU + CUDA for fast inference (CPU works, slower)
 - Linux: tmux + Konsole for the split-view launcher (optional; falls back to windows)
+
+## Installing Python (Windows users start here)
+
+If you have never used Python on Windows, pick ONE of these. Either works.
+
+### Option A - Standard Python installer (simplest)
+
+1. Go to https://www.python.org/downloads/windows/ and download the latest
+   "Windows installer (64-bit)".
+2. Run it. On the FIRST screen, tick **"Add python.exe to PATH"** (important -
+   easy to miss), then click **Install Now**.
+3. Open a new **Command Prompt** (search "cmd" in the Start menu) and check:
+
+   ```bat
+   python --version
+   ```
+
+   You should see a version number. If "python is not recognized" appears, the
+   PATH box was not ticked - re-run the installer and enable it.
+
+You also need Node.js: download the "LTS" installer from https://nodejs.org and
+run it with default options. Verify with `node --version`.
+
+### Option B - Miniconda (good if you want isolated environments)
+
+1. Download Miniconda from https://www.anaconda.com/download/success (Windows
+   64-bit) and install with default options.
+2. Open **Anaconda Prompt** from the Start menu.
+3. Create and activate an environment:
+
+   ```bat
+   conda create -n crowd python=3.12 -y
+   conda activate crowd
+   ```
+
+   With Miniconda you use this `crowd` environment instead of a `venv` (skip the
+   `python -m venv venv` step below). Node.js still comes from https://nodejs.org.
 
 ## Install
 
@@ -45,11 +82,14 @@ git clone https://github.com/zPirx/crowd-counter.git
 cd crowd-counter
 # backend
 python -m venv venv
-source venv/bin/activate
+source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 # frontend
 cd frontend && npm install && cd ..
 ```
+
+Miniconda users: skip `python -m venv venv` and the activate line - just make sure
+your `crowd` environment is active, then run `pip install -r requirements.txt`.
 
 ## Run (Linux / macOS)
 
@@ -87,7 +127,8 @@ to stop the servers.
 
 Windows notes:
 - No tmux/Konsole split - the two console windows are the equivalent.
-- Use `venv\Scripts\activate` (not `source venv/bin/activate`) if activating by hand.
+- If you used Miniconda, activate your `crowd` environment first, then run
+  `start.bat` from that Anaconda Prompt.
 - A CUDA GPU still works; otherwise it runs on CPU.
 
 ## Open the app

@@ -646,7 +646,6 @@
   .sidebar { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 18px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; }
   .wide { width: 100%; margin-top: 8px; }
-  .big { padding: 11px; font-size: 14px; }
   .checkrow { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 7px; margin: 8px 0; }
   .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; line-height: 1.4; }
   .mode { margin-bottom: 12px; }
