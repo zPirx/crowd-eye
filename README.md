@@ -17,6 +17,12 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 - Auto-routing between detection and heatmap (overrideable per image)
 - Three analysis modes: Auto / Detection-only / Heatmap-only
 - Per-image tuning (confidence, tile size, density model+weights) + re-analyze
+- Confidence analysis: chart detection count vs confidence and pick a confidence
+  straight off the graph (a stability heuristic, not a ground-truth "best")
+- Heatmap model comparison: run every density model/weights combo with live
+  progress, see the median consensus and the full spread, pick any from the chart
+- Preview-then-keep: analyses and graph picks show as an unsaved preview; an
+  "Add to history" button commits the one you want, so exploring stays clean
 - Version history per image (compare runs)
 - Link images of one location -> average / min / max counts
 - Click-to-enlarge lightbox, original/result toggle
