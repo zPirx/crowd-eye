@@ -1,5 +1,3 @@
-# Crowd Counter
-
 Count people in overhead/aerial crowd photos using two complementary methods,
 auto-routed per image:
 
@@ -10,6 +8,8 @@ auto-routed per image:
 
 A FastAPI backend wraps the models; a Svelte frontend provides the UI. Runs locally,
 uses your GPU if available, reachable from a phone over your LAN or Tailscale.
+
+![Crowd Counter UI](assets/readme_preview.jpeg)
 
 ## Features
 
@@ -39,14 +39,12 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 ## Install
 
 ```bash
-git clone <your-repo-url> crowd-counter
+git clone https://github.com/zPirx/crowd-counter.git
 cd crowd-counter
-
 # backend
 python -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-
 # frontend
 cd frontend && npm install && cd ..
 ```
@@ -83,4 +81,8 @@ settings.json     saved UI settings - not in git
 
 ## License
 
-MIT (or your choice).
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+
+Note: this project depends on Ultralytics YOLO11, which is licensed under
+**AGPL-3.0**. If you distribute or network-serve a derivative, the AGPL terms on
+that dependency may apply to your usage. Review before distributing publicly.
