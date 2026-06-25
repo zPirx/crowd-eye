@@ -38,6 +38,23 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 - Optional: NVIDIA GPU + CUDA for fast inference (CPU works, slower)
 - Linux: tmux + Konsole for the split-view launcher (optional; falls back to windows)
 
+## Installing Git (Windows)
+
+You also need Git to download the project. If `git --version` in Command Prompt
+says it is not recognized:
+
+1. Download Git from https://git-scm.com/download/win (the download starts
+   automatically).
+2. Run the installer. The default options are fine - keep clicking **Next**, then
+   **Install**.
+3. Open a NEW Command Prompt and verify:
+
+```bat
+   git --version
+```
+
+   A version number means you are ready to run the `git clone` step below.
+
 ## Installing Python (Windows users start here)
 
 If you have never used Python on Windows, pick ONE of these. Either works.
