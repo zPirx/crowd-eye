@@ -8,9 +8,8 @@ __pycache__/
 *.pyc
 *.pyo
 
-# --- models (large; users download via the app) ---
-models/yolo/*.pt
-models/density/*.pth
+# --- models (large; users download via the app; dirs recreated at runtime) ---
+models/
 
 # --- runtime data & outputs ---
 .crowddata/
