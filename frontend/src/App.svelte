@@ -21,6 +21,7 @@
   let lightbox = $state(null)
   let tagMode = $state(false)
   let tagKind = $state('add')
+  let zoom = $state(1)
   let dragover = $state(false)
   let fileInput = $state(null)
   let dmatrix = $state({ 'DM-Count': ['QNRF','SHA','SHB'] })
@@ -335,16 +336,36 @@
     const res = await api.tag(lightbox.id, n.x, n.y, tagKind)
     if (res && !res.error) { lightbox = { ...lightbox, ...res }; syncImg(res) }
   }
-  async function removeTag(idx) {
+  async function removeTag(tagId) {
     if (!lightbox) return
+    const idx = (lightbox.tags || []).findIndex(t => t.id === tagId)
+    if (idx < 0) return
     const res = await api.untag(lightbox.id, idx)
+    if (res && !res.error) { lightbox = { ...lightbox, ...res }; syncImg(res) }
+  }
+  async function clearTags() {
+    if (!lightbox) return
+    const res = await api.clearTags(lightbox.id)
     if (res && !res.error) { lightbox = { ...lightbox, ...res }; syncImg(res) }
   }
   function syncImg(res) {
     images = images.map(i => i.id === res.id ? { ...i, ...res } : i)
   }
+  let mid = false, mx = 0, my = 0, ml = 0, mt = 0
+  function midDown(e) {
+    if (e.button !== 1) return
+    e.preventDefault(); mid = true
+    mx = e.clientX; my = e.clientY
+    ml = e.currentTarget.scrollLeft; mt = e.currentTarget.scrollTop
+  }
+  function midMove(e) {
+    if (!mid) return
+    e.currentTarget.scrollLeft = ml - (e.clientX - mx)
+    e.currentTarget.scrollTop = mt - (e.clientY - my)
+  }
+  function midUp() { mid = false }
   function goFullscreen() {
-    const el = document.getElementById('lightbox-img')
+    const el = document.querySelector('.lightbox-inner')
     if (el && el.requestFullscreen) el.requestFullscreen()
   }
   function tileSrc(img) {
@@ -670,19 +691,23 @@
         <div class="lightbox-bar tagbar">
           <span class="count-bd">model: {lightbox.count ?? 0}{#if lightbox.manual_delta} · manual: {lightbox.manual_delta > 0 ? '+' : ''}{lightbox.manual_delta}{/if} · <b>total: {lightbox.total_count ?? lightbox.count ?? 0}</b></span>
           <span class="row">
-            <button class:active={tagMode} onclick={() => tagMode = !tagMode}>{tagMode ? 'Tagging on' : 'Tag mode'}</button>
             {#if tagMode}
               <button class:active={tagKind==='add'} onclick={() => tagKind='add'}>+ missed</button>
               <button class:active={tagKind==='sub'} onclick={() => tagKind='sub'}>− false</button>
-            {/if}</span>
+              <button class="ghost" onclick={clearTags} disabled={!(lightbox.tags || []).length}>Clear</button>
+            {/if}
+            <button class:active={tagMode} onclick={() => tagMode = !tagMode}>{tagMode ? 'Tagging on' : 'Tag mode'}</button>
+            <span class="zoomctl">zoom <input type="range" min="1" max="5" step="0.05" bind:value={zoom} /> {Math.round(zoom*100)}%</span></span>
       </div>
-      <div class="img-stage" class:tagging={tagMode} role="presentation" onclick={onImgClick}>
-        <img id="lightbox-img" src={lightbox.overlay} alt={lightbox.name} />
-        {#each (lightbox.tags || []) as t, i}
+      <div class="img-scroll" onpointerdown={midDown} onpointermove={midMove} onpointerup={midUp} onpointerleave={midUp}>
+        <div class="img-stage" class:tagging={tagMode} role="presentation" onclick={onImgClick} style="width: {zoom*100}%;">
+          <img id="lightbox-img" src={lightbox.overlay} alt={lightbox.name} />
+        {#each (lightbox.tags || []) as t (t.id)}
           <button class="marker {t.kind}" style="left:{t.x*100}%; top:{t.y*100}%"
-            title="remove" onclick={(e) => { e.stopPropagation(); removeTag(i) }}>
+            title="remove" onclick={(e) => { e.stopPropagation(); removeTag(t.id) }}>
             {t.kind === 'add' ? '+' : '−'}</button>
         {/each}
+        </div>
       </div>
     </div>
   </div>
@@ -751,8 +776,11 @@
   .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.9); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
   .lightbox-inner { max-width: 96vw; max-height: 96vh; display: flex; flex-direction: column; gap: 10px; }
   .lightbox-bar { display: flex; justify-content: space-between; align-items: center; color: #fff; gap: 12px; flex-wrap: wrap; }
-  .lightbox img { max-width: 96vw; max-height: 86vh; object-fit: contain; border-radius: 10px; }
-  .img-stage { position: relative; display: inline-block; line-height: 0; }
+  .img-scroll { width: 88vw; height: 80vh; overflow: auto; border-radius: 10px; background: #0b0f16; scrollbar-gutter: stable both-edges; }
+  .lightbox-inner:fullscreen { width: 100vw; height: 100vh; background: var(--bg); padding: 12px; box-sizing: border-box; }
+  .lightbox-inner:fullscreen .img-scroll { width: 100%; height: calc(100vh - 120px); }
+  .img-stage { position: relative; line-height: 0; }
+  .lightbox img { width: 100%; height: auto; display: block; object-fit: contain; border-radius: 10px; }
   .img-stage.tagging { cursor: crosshair; }
   .marker { position: absolute; transform: translate(-50%, -50%); width: 22px; height: 22px;
     border-radius: 50%; border: 2px solid #fff; font-size: 13px; font-weight: 700; line-height: 1;
@@ -761,6 +789,10 @@
   .tagbar { color: #fff; }
   .count-bd { font-size: 13px; }
   .tagbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .tagbar button { padding: 5px 10px; font-size: 12px; }
+  .tagbar .row { gap: 6px; flex-wrap: nowrap; align-items: center; }
+  .zoomctl { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  .zoomctl input { width: 110px; accent-color: var(--accent); }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } .sidebar { position: static; } }
 
   .summary .stat-row { display: flex; gap: 10px; }
