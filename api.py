@@ -81,7 +81,7 @@ def save_manifest():
     for iid, it in STATE["items"].items():
         data["items"][iid] = {
             "id": it["id"], "path": it["path"], "name": it["name"],
-            "current": it["current"],
+            "current": it["current"], "tags": it.get("tags", []),
             "analyses": [{"version": a["version"], "settings": a["settings"],
                           "record": _slim(a["record"])} for a in it["analyses"]],
         }
@@ -190,6 +190,14 @@ def _result_fields(iid, rec, version, token=None):
     }
 
 
+def _manual_fields(it):
+    tags = it.get("tags", [])
+    add = sum(1 for t in tags if t.get("kind") == "add")
+    sub = sum(1 for t in tags if t.get("kind") == "sub")
+    return {"tags": tags, "manual_add": add, "manual_sub": sub,
+            "manual_delta": add - sub}
+
+
 def public(iid):
     it = STATE["items"][iid]
     pv = it.get("preview")
@@ -210,6 +218,8 @@ def public(iid):
     else:
         base["settings"] = _slim_settings(DEFAULTS)
         base["has_result"] = False
+        mf = _manual_fields(it); base.update(mf)
+        base["total_count"] = mf["manual_delta"]
         return base
     base["settings"] = _slim_settings(sett)
     if rec.get("method") == "error":
@@ -218,6 +228,8 @@ def public(iid):
         return base
     base["has_result"] = True
     base["has_candidates"] = it.get("candidates") is not None
+    mf = _manual_fields(it); base.update(mf)
+    base["total_count"] = (engine.count_for(rec) or 0) + mf["manual_delta"]
     base.update(_result_fields(iid, rec, version, token))
     return base
 
@@ -273,6 +285,35 @@ def original(iid: str):
     return FileResponse(it["path"])
 
 
+@app.post("/api/tag")
+async def tag(id: str = Form(...), x: float = Form(...), y: float = Form(...),
+              kind: str = Form("add")):
+    """Add a manual marker at normalized image coords (x,y in 0..1).
+    kind='add' = a person the model missed; 'sub' = a false positive to subtract."""
+    it = STATE["items"].get(id)
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    if kind not in ("add", "sub"):
+        return JSONResponse({"error": "bad kind"}, status_code=400)
+    x = max(0.0, min(1.0, x)); y = max(0.0, min(1.0, y))
+    it.setdefault("tags", []).append({"x": x, "y": y, "kind": kind})
+    save_manifest()
+    return public(id)
+
+
+@app.post("/api/untag")
+async def untag(id: str = Form(...), index: int = Form(...)):
+    """Remove the manual marker at the given index."""
+    it = STATE["items"].get(id)
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    tags = it.get("tags", [])
+    if 0 <= index < len(tags):
+        tags.pop(index)
+        save_manifest()
+    return public(id)
+
+
 @app.post("/api/stage")
 async def stage(folder: str = Form(""), files: list[UploadFile] = File(default=[])):
     paths = []
@@ -296,7 +337,7 @@ async def stage(folder: str = Form(""), files: list[UploadFile] = File(default=[
         except Exception:
             continue
         STATE["items"][iid] = {"id": iid, "path": str(p), "name": p.name,
-                               "analyses": [], "current": -1,
+                               "analyses": [], "current": -1, "tags": [],
                                "preview": None, "candidates": None}
         added.append(public(iid))
     save_manifest()
