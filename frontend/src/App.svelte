@@ -19,6 +19,8 @@
   let progress = $state({ done: 0, total: 0 })
   let status = $state('')
   let lightbox = $state(null)
+  let tagMode = $state(false)
+  let tagKind = $state('add')
   let dragover = $state(false)
   let fileInput = $state(null)
   let dmatrix = $state({ 'DM-Count': ['QNRF','SHA','SHB'] })
@@ -311,6 +313,36 @@
   async function persist() { await api.saveSettings(settings); await api.setOutput(settings.output_dir); status = 'Settings saved' }
   async function refreshFolders() { folders = await api.getFolders() }
   function openLightbox(i) { if (i.has_result && i.overlay) lightbox = { ...i } }
+
+  // Map a click on the contain-fit image to normalized image coords (0..1),
+  // accounting for letterbox bars (object-fit: contain).
+  function imgClickNorm(e) {
+    const img = document.getElementById('lightbox-img')
+    if (!img) return null
+    const r = img.getBoundingClientRect()
+    const nw = img.naturalWidth, nh = img.naturalHeight
+    if (!nw || !nh) return null
+    const scale = Math.min(r.width / nw, r.height / nh)
+    const dw = nw * scale, dh = nh * scale
+    const offX = (r.width - dw) / 2, offY = (r.height - dh) / 2
+    const px = e.clientX - r.left - offX, py = e.clientY - r.top - offY
+    if (px < 0 || py < 0 || px > dw || py > dh) return null
+    return { x: px / dw, y: py / dh }
+  }
+  async function onImgClick(e) {
+    if (!tagMode || !lightbox) return
+    const n = imgClickNorm(e); if (!n) return
+    const res = await api.tag(lightbox.id, n.x, n.y, tagKind)
+    if (res && !res.error) { lightbox = { ...lightbox, ...res }; syncImg(res) }
+  }
+  async function removeTag(idx) {
+    if (!lightbox) return
+    const res = await api.untag(lightbox.id, idx)
+    if (res && !res.error) { lightbox = { ...lightbox, ...res }; syncImg(res) }
+  }
+  function syncImg(res) {
+    images = images.map(i => i.id === res.id ? { ...i, ...res } : i)
+  }
   function goFullscreen() {
     const el = document.getElementById('lightbox-img')
     if (el && el.requestFullscreen) el.requestFullscreen()
@@ -634,8 +666,24 @@
         <span class="row">
           <button class="ghost" onclick={goFullscreen}>Fullscreen</button>
           <button class="ghost" onclick={() => lightbox = null}>Close</button></span>
+        </div>
+        <div class="lightbox-bar tagbar">
+          <span class="count-bd">model: {lightbox.count ?? 0}{#if lightbox.manual_delta} · manual: {lightbox.manual_delta > 0 ? '+' : ''}{lightbox.manual_delta}{/if} · <b>total: {lightbox.total_count ?? lightbox.count ?? 0}</b></span>
+          <span class="row">
+            <button class:active={tagMode} onclick={() => tagMode = !tagMode}>{tagMode ? 'Tagging on' : 'Tag mode'}</button>
+            {#if tagMode}
+              <button class:active={tagKind==='add'} onclick={() => tagKind='add'}>+ missed</button>
+              <button class:active={tagKind==='sub'} onclick={() => tagKind='sub'}>− false</button>
+            {/if}</span>
       </div>
-      <img id="lightbox-img" src={lightbox.overlay} alt={lightbox.name} />
+      <div class="img-stage" class:tagging={tagMode} role="presentation" onclick={onImgClick}>
+        <img id="lightbox-img" src={lightbox.overlay} alt={lightbox.name} />
+        {#each (lightbox.tags || []) as t, i}
+          <button class="marker {t.kind}" style="left:{t.x*100}%; top:{t.y*100}%"
+            title="remove" onclick={(e) => { e.stopPropagation(); removeTag(i) }}>
+            {t.kind === 'add' ? '+' : '−'}</button>
+        {/each}
+      </div>
     </div>
   </div>
 {/if}
@@ -704,6 +752,15 @@
   .lightbox-inner { max-width: 96vw; max-height: 96vh; display: flex; flex-direction: column; gap: 10px; }
   .lightbox-bar { display: flex; justify-content: space-between; align-items: center; color: #fff; gap: 12px; flex-wrap: wrap; }
   .lightbox img { max-width: 96vw; max-height: 86vh; object-fit: contain; border-radius: 10px; }
+  .img-stage { position: relative; display: inline-block; line-height: 0; }
+  .img-stage.tagging { cursor: crosshair; }
+  .marker { position: absolute; transform: translate(-50%, -50%); width: 22px; height: 22px;
+    border-radius: 50%; border: 2px solid #fff; font-size: 13px; font-weight: 700; line-height: 1;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; color: #fff; }
+  .marker.add { background: var(--mint); } .marker.sub { background: var(--dens); }
+  .tagbar { color: #fff; }
+  .count-bd { font-size: 13px; }
+  .tagbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } .sidebar { position: static; } }
 
   .summary .stat-row { display: flex; gap: 10px; }

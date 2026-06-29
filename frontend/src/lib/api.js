@@ -11,6 +11,14 @@ export async function setOutput(path) {
   const fd = new FormData(); fd.append('path', path || '')
   return (await fetch('/api/set_output', { method: 'POST', body: fd })).json()
 }
+export async function tag(id, x, y, kind) {
+  const fd = new FormData(); fd.append('id', id); fd.append('x', x); fd.append('y', y); fd.append('kind', kind)
+  return (await fetch('/api/tag', { method: 'POST', body: fd })).json()
+}
+export async function untag(id, index) {
+  const fd = new FormData(); fd.append('id', id); fd.append('index', index)
+  return (await fetch('/api/untag', { method: 'POST', body: fd })).json()
+}
 export async function stage(files, folder) {
   const fd = new FormData(); fd.append('folder', folder || '')
   for (const f of files) fd.append('files', f)
