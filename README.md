@@ -95,8 +95,8 @@ run it with default options. Verify with `node --version`.
 ## Install
 
 ```bash
-git clone https://github.com/zPirx/crowd-counter.git
-cd crowd-counter
+git clone https://github.com/zPirx/crowd-eye.git
+cd crowd-eye
 # backend
 python -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
