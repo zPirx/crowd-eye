@@ -29,6 +29,26 @@ for d in (UPLOADS, OVERLAYS, THUMBS):
     d.mkdir(parents=True, exist_ok=True)
 MANIFEST = DATA / "manifest.json"
 
+# --- C1a: path accessors (the seam for per-session storage in C1b) ---
+# For now these return the SAME flat .crowddata paths as the constants above,
+# so behavior is byte-identical. C1b will make them return session-relative
+# dirs. Call sites migrate from the constants to these functions in C1a-2.
+def data_dir():
+    return DATA
+
+def uploads_dir():
+    return UPLOADS
+
+def overlays_dir():
+    return OVERLAYS
+
+def thumbs_dir():
+    return THUMBS
+
+def manifest_path():
+    return MANIFEST
+# --- end C1a accessors ---
+
 DEFAULTS = {
     "model": "yolo11x.pt", "conf": 0.1, "imgsz": 1280,
     "slice": 768, "overlap": 0.2, "mode": "auto", "density_model": "DM-Count", "density_weights": "QNRF",
@@ -66,16 +86,16 @@ def save_manifest():
                           "record": _slim(a["record"])} for a in it["analyses"]],
         }
     try:
-        MANIFEST.write_text(json.dumps(data, indent=2, default=str))
+        manifest_path().write_text(json.dumps(data, indent=2, default=str))
     except Exception as e:
         print("manifest save failed:", e)
 
 
 def load_manifest():
-    if not MANIFEST.exists():
+    if not manifest_path().exists():
         return
     try:
-        data = json.loads(MANIFEST.read_text())
+        data = json.loads(manifest_path().read_text())
     except Exception:
         return
     STATE["output_dir"] = data.get("output_dir") or DEFAULTS["output_dir"]
@@ -87,7 +107,7 @@ def load_manifest():
 
 def _save_overlay(img, iid, version, suffix):
     # Display overlays are JPEG: ~10x smaller than PNG -> fast version switching.
-    img.save(OVERLAYS / f"{iid}_{version}_{suffix}.jpg", quality=85)
+    img.save(overlays_dir() / f"{iid}_{version}_{suffix}.jpg", quality=85)
 
 
 def _save_dens_candidate(path, dmap, vmax, dest):
@@ -96,7 +116,7 @@ def _save_dens_candidate(path, dmap, vmax, dest):
 
 def _overlay_url(iid, version, suffix):
     # Prefer the new JPEG; fall back to any pre-existing PNG so old versions still load.
-    jpg = OVERLAYS / f"{iid}_{version}_{suffix}.jpg"
+    jpg = overlays_dir() / f"{iid}_{version}_{suffix}.jpg"
     ext = "jpg" if jpg.exists() else "png"
     return f"/files/overlays/{iid}_{version}_{suffix}.{ext}"
 
@@ -137,7 +157,7 @@ def _set_preview(iid, rec, s):
 
 def _ensure_preview_original(iid, suffix):
     """Make the 'other' preview overlay show the original (uncomputed method)."""
-    p = OVERLAYS / f"{iid}_preview_{suffix}.jpg"
+    p = overlays_dir() / f"{iid}_preview_{suffix}.jpg"
     if not p.exists():
         try:
             Image.open(STATE["items"][iid]["path"]).convert("RGB").save(p, quality=85)
@@ -257,7 +277,7 @@ def original(iid: str):
 async def stage(folder: str = Form(""), files: list[UploadFile] = File(default=[])):
     paths = []
     for uf in files:
-        dest = UPLOADS / uf.filename
+        dest = uploads_dir() / uf.filename
         with dest.open("wb") as fh:
             shutil.copyfileobj(uf.file, fh)
         paths.append(dest)
@@ -272,7 +292,7 @@ async def stage(folder: str = Form(""), files: list[UploadFile] = File(default=[
         try:
             im = Image.open(p).convert("RGB")
             im.thumbnail((240, 240))
-            im.save(THUMBS / f"{iid}.jpg", quality=80)
+            im.save(thumbs_dir() / f"{iid}.jpg", quality=80)
         except Exception:
             continue
         STATE["items"][iid] = {"id": iid, "path": str(p), "name": p.name,
@@ -307,7 +327,7 @@ async def optimize(id: str = Form(...), settings: str = Form(...)):
         try:
             img = (engine.detection_overlay(it["path"], preds) if preds is not None
                    else Image.open(it["path"]).convert("RGB"))
-            img.save(OVERLAYS / f"{id}_candc_{i}.jpg", quality=85)
+            img.save(overlays_dir() / f"{id}_candc_{i}.jpg", quality=85)
         except Exception as e:
             print("[cand] render failed:", e)
         items.append({"conf": pt["conf"], "count": pt["count"],
@@ -345,7 +365,7 @@ async def optimize_density(id: str = Form(...), settings: str = Form(...)):
             # Pre-render this combo's overlay so it can be viewed/selected instantly.
             overlay_url = None
             if res.get("count") is not None and res.get("dmap") is not None:
-                dest = OVERLAYS / f"{id}_candd_{i}.jpg"
+                dest = overlays_dir() / f"{id}_candd_{i}.jpg"
                 try:
                     await asyncio.to_thread(_save_dens_candidate, it["path"],
                                             res["dmap"], vmax, dest)
@@ -419,9 +439,9 @@ async def commit_preview(id: str = Form(...)):
         return JSONResponse({"error": "preview is an error"}, status_code=400)
     version = len(it["analyses"])
     for suffix in ("det", "dens"):
-        src = OVERLAYS / f"{id}_preview_{suffix}.jpg"
+        src = overlays_dir() / f"{id}_preview_{suffix}.jpg"
         if src.exists():
-            shutil.copyfile(src, OVERLAYS / f"{id}_{version}_{suffix}.jpg")
+            shutil.copyfile(src, overlays_dir() / f"{id}_{version}_{suffix}.jpg")
     slim = {k: v for k, v in rec.items() if k not in ("preds", "dmap", "_cache")}
     it["analyses"].append({"version": version, "record": slim,
                            "settings": it["preview"]["settings"]})
@@ -431,7 +451,7 @@ async def commit_preview(id: str = Form(...)):
     if od:
         try:
             suffix = "det" if slim["method"] == "detection" else "dens"
-            srcv = OVERLAYS / f"{id}_{version}_{suffix}.jpg"
+            srcv = overlays_dir() / f"{id}_{version}_{suffix}.jpg"
             outp = Path(od); outp.mkdir(parents=True, exist_ok=True)
             if srcv.exists():
                 shutil.copyfile(srcv, outp / it["name"])
@@ -450,10 +470,10 @@ async def select_candidate(id: str = Form(...), index: int = Form(...)):
     if not cand or not (0 <= index < len(cand["items"])):
         return JSONResponse({"error": "no candidate"}, status_code=400)
     item = cand["items"][index]; s = dict(cand["settings"])
-    src = OVERLAYS / item["file"] if item.get("file") else None
+    src = overlays_dir() / item["file"] if item.get("file") else None
     if cand["kind"] == "conf":
         if src and src.exists():
-            shutil.copyfile(src, OVERLAYS / f"{id}_preview_det.jpg")
+            shutil.copyfile(src, overlays_dir() / f"{id}_preview_det.jpg")
         _ensure_preview_original(id, "dens")
         rec = {"file": it["name"], "path": it["path"],
                "method": "detection", "auto_method": "detection",
@@ -462,7 +482,7 @@ async def select_candidate(id: str = Form(...), index: int = Form(...)):
         s = {**s, "conf": item["conf"], "mode": "detection"}
     else:
         if src and src.exists():
-            shutil.copyfile(src, OVERLAYS / f"{id}_preview_dens.jpg")
+            shutil.copyfile(src, overlays_dir() / f"{id}_preview_dens.jpg")
         _ensure_preview_original(id, "det")
         rec = {"file": it["name"], "path": it["path"],
                "method": "density", "auto_method": "density",
@@ -571,10 +591,10 @@ def export(fmt: str = "csv"):
             "packedness": r.get("packedness"), "auto_method": r.get("auto_method"),
         })
     if fmt == "json":
-        out = DATA / "crowd_results.json"
+        out = data_dir() / "crowd_results.json"
         out.write_text(json.dumps(rows, indent=2))
         return FileResponse(out, filename="crowd_results.json")
-    out = DATA / "crowd_results.csv"
+    out = data_dir() / "crowd_results.csv"
     with out.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()) if rows else [])
         w.writeheader(); w.writerows(rows)
@@ -646,7 +666,7 @@ async def download_models():
 
 
 def _ensure_tiny():
-    tiny = DATA / "_tiny.png"
+    tiny = data_dir() / "_tiny.png"
     if not tiny.exists():
         Image.new("RGB", (64, 64), (128, 128, 128)).save(tiny)
     return str(tiny)
