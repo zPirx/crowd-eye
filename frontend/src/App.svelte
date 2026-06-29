@@ -5,7 +5,7 @@
   let settings = $state({
     model: 'yolo11x.pt', conf: 0.1, imgsz: 1280, slice: 768, overlap: 0.2,
     mode: 'auto', density_model: 'DM-Count', density_weights: 'QNRF', full_res: true, threshold: 0.35, use_gpu: true,
-    ratio: 5.0, heat_vmax: 0.3, output_dir: '', auto_load: true,
+    ratio: 5.0, heat_vmax: 0.3, output_dir: '', auto_load: true, make_preview: false,
   })
   const DEFAULT_SWEEP = { range_lo: 0.01, range_hi: 0.6, step: 0.05, method: 'current', pick: 'lowest' }
   let mode = $state('files')
@@ -112,7 +112,7 @@
   }
   async function reanalyzeOne(img) {
     current = img.id; status = 'Analyzing ' + img.name + '...'
-    let res = await api.analyzeOne(img.id, effSettings(img))
+    let res = await api.analyzeOne(img.id, effSettings(img), !settings.make_preview)
     if (res && res.error === 'unknown id') {
       // backend restarted - re-sync gallery and abort gracefully
       current = null
@@ -368,6 +368,7 @@
           <button class:active={settings.mode==='detection'} onclick={() => settings.mode='detection'}>Detection</button>
           <button class:active={settings.mode==='density'} onclick={() => settings.mode='density'}>Heatmap</button>
         </div></label>
+      <label class="checkrow"><input type="checkbox" bind:checked={settings.make_preview} /> Preview before saving</label>
       <details><summary>Detection</summary>
         <label class="field"><span>YOLO model</span>
           <select bind:value={settings.model}>
@@ -518,6 +519,21 @@
               <button class="primary wide" onclick={() => reanalyzeOne(img)}>Retry analysis</button>
               <p class="muted small err-msg">{img.error}</p>
             {/if}
+            <div class="segmented mode sm tile-mode">
+              <button class:active={img.local.mode==='auto'} onclick={() => img.local.mode='auto'}>Auto</button>
+              <button class:active={img.local.mode==='detection'} onclick={() => img.local.mode='detection'}>Detection</button>
+              <button class:active={img.local.mode==='density'} onclick={() => img.local.mode='density'}>Heatmap</button>
+            </div>
+            <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}
+                    disabled={current === img.id}>
+              {current === img.id ? 'Analyzing…'
+                : (settings.make_preview ? 'Analyze (preview)' : 'Analyze')}</button>
+            {#if img.has_preview}
+              <div class="preview-actions">
+                <button class="primary commit" onclick={() => commitToHistory(img)}>✓ Add to history</button>
+                <button class="ghost" onclick={() => dropPreview(img)}>Discard</button>
+              </div>
+            {/if}
             <details class="tune">
               <summary>Adjust ({img.local.mode || 'auto'})</summary>
               {#if img.local.mode === 'detection' || img.local.mode === 'auto'}
@@ -598,20 +614,6 @@
                 {/if}
               {/if}
             </details>
-            <div class="segmented mode sm tile-mode">
-              <button class:active={img.local.mode==='auto'} onclick={() => img.local.mode='auto'}>Auto</button>
-              <button class:active={img.local.mode==='detection'} onclick={() => img.local.mode='detection'}>Detection</button>
-              <button class:active={img.local.mode==='density'} onclick={() => img.local.mode='density'}>Heatmap</button>
-            </div>
-            <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}
-                    disabled={current === img.id}>
-              {current === img.id ? 'Analyzing…' : (img.has_result ? 'Re-analyze (preview)' : 'Analyze')}</button>
-            {#if img.has_preview}
-              <div class="preview-actions">
-                <button class="primary commit" onclick={() => commitToHistory(img)}>✓ Add to history</button>
-                <button class="ghost" onclick={() => dropPreview(img)}>Discard</button>
-              </div>
-            {/if}
             <button class="ghost wide del-analysis" onclick={() => clearAnalysis(img)}
                     disabled={!img.analyzed}>Delete history</button>
             <label class="checkrow link-check">
@@ -686,6 +688,12 @@
   .segmented button { flex: 1; border: none; border-radius: 0; background: var(--panel-2); padding: 7px 0; font-size: 12.5px; color: var(--muted); }
   .segmented button:hover { background: #283346; }
   .segmented.mode button.active { background: var(--accent); color: #fff; }
+  .segmented.mode.sm button:nth-child(1).active { background: var(--mint); color: #fff; border-color: var(--mint); }
+  .segmented.mode.sm button:nth-child(2).active { background: var(--det); color: #fff; border-color: var(--det); }
+  .segmented.mode.sm button:nth-child(3).active { background: var(--dens); color: #fff; border-color: var(--dens); }
+  .segmented.mode.sm button:not(.active):nth-child(1) { color: var(--mint); }
+  .segmented.mode.sm button:not(.active):nth-child(2) { color: var(--det); }
+  .segmented.mode.sm button:not(.active):nth-child(3) { color: var(--dens); }
   .segmented:not(.mode) button { padding: 6px 0; }
   .segmented:not(.mode) button.active:first-child { background: var(--det); color: #fff; }
   .segmented:not(.mode) button.active:last-child { background: var(--dens); color: #fff; }
