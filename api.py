@@ -103,6 +103,9 @@ def load_manifest():
         if not Path(it["path"]).exists():
             continue
         STATE["items"][iid] = it
+        for _t in it.get("tags", []):
+            if "id" not in _t:
+                _t["id"] = _tok()
 
 
 def _save_overlay(img, iid, version, suffix):
@@ -296,7 +299,7 @@ async def tag(id: str = Form(...), x: float = Form(...), y: float = Form(...),
     if kind not in ("add", "sub"):
         return JSONResponse({"error": "bad kind"}, status_code=400)
     x = max(0.0, min(1.0, x)); y = max(0.0, min(1.0, y))
-    it.setdefault("tags", []).append({"x": x, "y": y, "kind": kind})
+    it.setdefault("tags", []).append({"id": _tok(), "x": x, "y": y, "kind": kind})
     save_manifest()
     return public(id)
 
@@ -311,6 +314,16 @@ async def untag(id: str = Form(...), index: int = Form(...)):
     if 0 <= index < len(tags):
         tags.pop(index)
         save_manifest()
+    return public(id)
+
+
+@app.post("/api/clear_tags")
+async def clear_tags(id: str = Form(...)):
+    it = STATE["items"].get(id)
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    it["tags"] = []
+    save_manifest()
     return public(id)
 
 

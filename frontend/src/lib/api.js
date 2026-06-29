@@ -15,6 +15,10 @@ export async function tag(id, x, y, kind) {
   const fd = new FormData(); fd.append('id', id); fd.append('x', x); fd.append('y', y); fd.append('kind', kind)
   return (await fetch('/api/tag', { method: 'POST', body: fd })).json()
 }
+export async function clearTags(id) {
+  const fd = new FormData(); fd.append('id', id)
+  return (await fetch('/api/clear_tags', { method: 'POST', body: fd })).json()
+}
 export async function untag(id, index) {
   const fd = new FormData(); fd.append('id', id); fd.append('index', index)
   return (await fetch('/api/untag', { method: 'POST', body: fd })).json()
