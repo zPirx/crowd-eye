@@ -201,6 +201,21 @@ def _manual_fields(it):
             "manual_delta": add - sub}
 
 
+def _path_mtime(path):
+    try:
+        return int(Path(path).stat().st_mtime)
+    except Exception:
+        return 0
+
+
+def _img_dims(path):
+    try:
+        with Image.open(path) as im:
+            return list(im.size)
+    except Exception:
+        return None
+
+
 def public(iid):
     it = STATE["items"][iid]
     pv = it.get("preview")
@@ -209,7 +224,11 @@ def public(iid):
             "original": f"/api/original/{iid}",
             "total": len(it["analyses"]), "current": it["current"] + 1,
             "analyzed": len(it["analyses"]) > 0,
-            "has_preview": pv is not None, "is_preview": pv is not None}
+            "has_preview": pv is not None, "is_preview": pv is not None,
+            "upscaled": it.get("upscaled"),
+            "image": f"/api/original/{iid}?v={_path_mtime(it['path'])}",
+            "has_original": bool(it.get("orig_path")),
+            "dims": _img_dims(it["path"])}
     # Show the uncommitted preview if there is one, else the current committed version.
     token = None
     if pv:
@@ -323,6 +342,68 @@ async def clear_tags(id: str = Form(...)):
     if not it:
         return JSONResponse({"error": "unknown id"}, status_code=404)
     it["tags"] = []
+    save_manifest()
+    return public(id)
+
+
+def _regen_thumb(iid, path):
+    im = Image.open(path).convert("RGB")
+    im.thumbnail((240, 240))
+    im.save(thumbs_dir() / f"{iid}.jpg", quality=80)
+
+
+@app.post("/api/upscale")
+async def upscale_image(id: str = Form(...), factor: float = Form(1.5),
+                        method: str = Form("lanczos")):
+    it = STATE["items"].get(id)
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    orig = it.get("orig_path", it["path"])
+    src = Path(orig)
+    # upscaled files go into .crowddata/upscaled/, NEVER the source folder.
+    up_dir = data_dir() / "upscaled"
+    up_dir.mkdir(parents=True, exist_ok=True)
+    # derive name from the TRUE original stem (strip any _up), keyed by id -> no stacking.
+    stem = src.stem
+    while stem.endswith("_up"):
+        stem = stem[:-3]
+    dst = up_dir / f"{id}_{stem}_x{factor}{src.suffix}"
+    try:
+        info = engine.upscale(src, dst, factor=factor, method=method)
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    it["orig_path"] = orig
+    it["path"] = str(dst)
+    it["upscaled"] = {"factor": factor, "method": method, "dims": info["new"]}
+    _regen_thumb(id, orig)
+    save_manifest()
+    return public(id)
+
+
+@app.post("/api/revert_upscale")
+async def revert_upscale(id: str = Form(...)):
+    it = STATE["items"].get(id)
+    if not it or not it.get("upscaled"):
+        return JSONResponse({"error": "not upscaled"}, status_code=400)
+    up = Path(it["path"])
+    if up.exists() and it.get("orig_path") and up != Path(it["orig_path"]):
+        up.unlink()
+    it["path"] = it.get("orig_path", it["path"])
+    it.pop("upscaled", None)
+    _regen_thumb(id, it["path"])
+    save_manifest()
+    return public(id)
+
+
+@app.post("/api/discard_original")
+async def discard_original(id: str = Form(...)):
+    it = STATE["items"].get(id)
+    if not it or not it.get("upscaled"):
+        return JSONResponse({"error": "not upscaled"}, status_code=400)
+    op = it.get("orig_path")
+    if op and op != it["path"] and Path(op).exists():
+        Path(op).unlink()
+    it.pop("orig_path", None)
     save_manifest()
     return public(id)
 

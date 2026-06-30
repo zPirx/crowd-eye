@@ -122,6 +122,24 @@ def density(path, weights, full_res, model_name="DM-Count"):
     return round(float(c)), np.asarray(d, dtype=np.float32)
 
 
+UPSCALE_METHODS = {"lanczos": Image.LANCZOS, "bicubic": Image.BICUBIC,
+                   "bilinear": Image.BILINEAR}
+
+
+def upscale(src, dst, factor=2, method="lanczos", dry_run=False):
+    """Uniform integer upscale. Aspect preserved -> normalized tags stay valid."""
+    im = Image.open(src).convert("RGB")
+    w, h = im.size
+    nw = max(1, round(w * factor))
+    nh = max(1, round(nw * h / w))   # derive h from w -> aspect exact, tags stay valid
+    info = {"old": [w, h], "new": [nw, nh], "factor": factor, "method": method}
+    if dry_run:
+        return info
+    resample = UPSCALE_METHODS.get(method, Image.LANCZOS)
+    im.resize((nw, nh), resample).save(dst, quality=95)
+    return info
+
+
 def packedness(preds):
     if len(preds) < 5:
         return 0.0

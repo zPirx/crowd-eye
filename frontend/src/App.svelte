@@ -7,6 +7,10 @@
     mode: 'auto', density_model: 'DM-Count', density_weights: 'QNRF', full_res: true, threshold: 0.35, use_gpu: true,
     ratio: 5.0, heat_vmax: 0.3, output_dir: '', auto_load: true, make_preview: false,
   })
+  const YOLO_SIZES = [
+    { label: "Nano", v: "yolo11n.pt" }, { label: "Small", v: "yolo11s.pt" },
+    { label: "Medium", v: "yolo11m.pt" }, { label: "Large", v: "yolo11l.pt" },
+    { label: "X-Large", v: "yolo11x.pt" }]
   const DEFAULT_SWEEP = { range_lo: 0.01, range_hi: 0.6, step: 0.05, method: 'current', pick: 'lowest' }
   let mode = $state('files')
   let fileList = $state([])
@@ -45,6 +49,7 @@
                       imgsz: it.settings?.imgsz ?? settings.imgsz,
                       slice: it.settings?.slice ?? settings.slice,
                       heat_vmax: it.settings?.heat_vmax ?? settings.heat_vmax,
+                      model: it.settings?.model ?? settings.model,
                       density_model: it.settings?.density_model ?? settings.density_model,
                       density_weights: it.settings?.density_weights ?? settings.density_weights,
                       mode: it.settings?.mode ?? settings.mode ?? 'auto',
@@ -74,7 +79,7 @@
 
   function seed(it) {
     return { ...it, linked: false, showOriginal: false,
-             local: { conf: settings.conf, imgsz: settings.imgsz,
+             local: { conf: settings.conf, imgsz: settings.imgsz, model: settings.model,
                       slice: settings.slice, heat_vmax: settings.heat_vmax,
                       density_model: settings.density_model, density_weights: settings.density_weights,
                       mode: settings.mode || 'auto', sweep: { ...DEFAULT_SWEEP } } }
@@ -273,7 +278,7 @@
   async function removeAll() { await api.clearAll(); images = []; status = 'All removed' }
   async function clearAnalysis(img) {
     const res = await api.clearAnalysis(img.id)
-    images = images.map(i => i.id === img.id ? { ...i, ...res, showOriginal: false } : i)
+    images = images.map(i => i.id === img.id ? { ...i, overlay: null, overlay_det: null, overlay_dens: null, det_count: null, density_count: null, count: null, method: null, has_result: false, analyzed: false, total: 0, current: 0, _curve: null, ...res, showOriginal: false } : i)
   }
   async function clearAllAnalyses() {
     const res = await api.clearAllAnalyses()
@@ -306,14 +311,37 @@
   }
   function applyToAll() {
     images = images.map(i => ({ ...i, local: {
-      conf: settings.conf, imgsz: settings.imgsz, slice: settings.slice,
+      conf: settings.conf, imgsz: settings.imgsz, slice: settings.slice, model: settings.model,
       heat_vmax: settings.heat_vmax, density_model: settings.density_model,
-      density_weights: settings.density_weights, mode: settings.mode } }))
+      density_weights: settings.density_weights, mode: settings.mode,
+      sweep: { ...DEFAULT_SWEEP, ...(i.local?.sweep || {}) } } }))
     status = 'Settings applied to all images'
+  }
+
+  async function doUpscale(img) {
+    const f = img.local?.upscale_factor ?? 1.5
+    const meth = img.local?.upscale_method ?? "lanczos"
+    imgLoading = { ...imgLoading, [img.id]: true }
+    const res = await api.upscale(img.id, f, meth)
+    imgLoading = { ...imgLoading, [img.id]: false }
+    if (res && !res.error) { images = images.map(i => i.id === res.id ? { ...i, ...res } : i); if (lightbox && lightbox.id === res.id) lightbox = { ...lightbox, ...res, overlay: res.original + '?t=' + Date.now() }; status = 'Upscaled ' + img.name }
+    else status = 'Upscale failed: ' + (res?.error || 'unknown')
+  }
+  async function doRevertUpscale(img) {
+    const res = await api.revertUpscale(img.id)
+    if (res && !res.error) { images = images.map(i => i.id === res.id ? { ...i, ...res } : i); if (lightbox && lightbox.id === res.id) lightbox = { ...lightbox, ...res }; status = 'Reverted to original' }
   }
   async function persist() { await api.saveSettings(settings); await api.setOutput(settings.output_dir); status = 'Settings saved' }
   async function refreshFolders() { folders = await api.getFolders() }
-  function openLightbox(i) { if (i.has_result && i.overlay) lightbox = { ...i } }
+  function openLightbox(i) { lightbox = { ...i, overlay: i.overlay || i.image || i.original } }
+  function switchLightbox(delta) {
+    if (!lightbox) return
+    const idx = images.findIndex(i => i.id === lightbox.id)
+    const ni = idx + delta
+    if (ni < 0 || ni >= images.length) return
+    lightbox = { ...images[ni], overlay: images[ni].overlay || images[ni].image || images[ni].original }
+  }
+  let lbIdx = $derived(lightbox ? images.findIndex(i => i.id === lightbox.id) : -1)
 
   // Map a click on the contain-fit image to normalized image coords (0..1),
   // accounting for letterbox bars (object-fit: contain).
@@ -342,6 +370,53 @@
     if (idx < 0) return
     const res = await api.untag(lightbox.id, idx)
     if (res && !res.error) { lightbox = { ...lightbox, ...res }; syncImg(res) }
+  }
+  async function reanalyzeLb() {
+    if (!lightbox) return
+    await reanalyzeOne(lightbox)
+    const m = images.find(i => i.id === lightbox.id)
+    if (m) lightbox = { ...lightbox, ...m }
+  }
+  function setMethodLb(method) {
+    if (!lightbox) return
+    setMethodLocal(lightbox.id, method)
+    const overlay = method === 'detection' ? lightbox.overlay_det : lightbox.overlay_dens
+    const count = method === 'detection' ? lightbox.det_count : lightbox.density_count
+    lightbox = { ...lightbox, method, overlay, count }
+  }
+  function setModeLb(mode) {
+    if (!lightbox) return
+    lightbox = { ...lightbox, local: { ...(lightbox.local || {}), mode } }
+  }
+  async function optimizeLb() {
+    if (!lightbox) return
+    await optimizeOne(lightbox)
+    const m = images.find(i => i.id === lightbox.id)
+    if (m) lightbox = { ...lightbox, ...m }
+  }
+  async function optimizeDensityLb() {
+    if (!lightbox) return
+    await optimizeDensityOne(lightbox)
+    const m = images.find(i => i.id === lightbox.id)
+    if (m) lightbox = { ...lightbox, ...m }
+  }
+  async function applyConfLb(i, conf) {
+    if (!lightbox) return
+    await applyConf(lightbox, i, conf)
+    const m = images.find(it => it.id === lightbox.id)
+    if (m) lightbox = { ...lightbox, ...m }
+  }
+  async function applyDensityLb(i, model, weights) {
+    if (!lightbox) return
+    await applyDensity(lightbox, i, model, weights)
+    const m = images.find(it => it.id === lightbox.id)
+    if (m) lightbox = { ...lightbox, ...m }
+  }
+  async function gotoVersionLb(idx0) {
+    if (!lightbox) return
+    await gotoVersion(lightbox, idx0)
+    const m = images.find(it => it.id === lightbox.id)
+    if (m) lightbox = { ...lightbox, ...m }
   }
   async function clearTags() {
     if (!lightbox) return
@@ -507,6 +582,7 @@
         <span class="gh-count">{images.length}</span>
         <span class="gh-label">image{images.length === 1 ? '' : 's'}</span>
         {#if linkedAll.length}<span class="gh-linked">{linkedAll.length} linked</span>{/if}
+        {#if status}<span class="gh-status-inline">{status}</span>{/if}
       </div>
       <div class="gh-actions">
         <button class="gh-btn primary" onclick={analyzeAll} disabled={analyzing}>
@@ -523,7 +599,6 @@
       <div class="gh-progress" class:active={analyzing}>
         <div class="fill" style="width:{analyzing && progress.total ? (progress.done/progress.total*100):0}%"></div>
       </div>
-      <div class="gh-status">{status}</div>
     </div>
     <div class="gallery">
       {#each images as img (img.id)}
@@ -626,6 +701,9 @@
                     </div></label>
                   <small class="hint">Current = keep your confidence, just chart the sweep · Knee = where the count flattens · Most = lowest conf (max boxes).</small>
                 </details>
+                <label class="field"><span>Detection model</span>
+                  <select bind:value={img.local.model}>
+                    {#each YOLO_SIZES as y}<option value={y.v}>{y.label}</option>{/each}</select></label>
                 <label class="field"><span>Per-tile size - {img.local.imgsz}</span>
                   <input type="range" min="640" max="2048" step="64" bind:value={img.local.imgsz} /></label>
                 <label class="field"><span>Tile size - {img.local.slice}</span>
@@ -667,6 +745,23 @@
                 {/if}
               {/if}
             </details>
+            <details class="tune upscale-box">
+              <summary>Upscale {img.upscaled ? '(×' + img.upscaled.factor + ' ' + img.upscaled.method + ')' : ''}</summary>
+              {#if img.upscaled}
+                <small class="hint">Upscaled ×{img.upscaled.factor} to {img.upscaled.dims[0]}×{img.upscaled.dims[1]} px. Re-analyze to use the new detail.</small>
+                <div class="upscale-row">
+                  <button class="ghost" onclick={() => doRevertUpscale(img)}>Revert</button>
+                </div>
+              {:else}
+                <label class="field"><span>Factor - ×{(img.local.upscale_factor ?? 1.5).toFixed(1)}</span>
+                  <input type="range" min="1.1" max="4" step="0.1"
+                         value={img.local.upscale_factor ?? 1.5}
+                         oninput={(e) => { img.local.upscale_factor = parseFloat(e.target.value) }} /></label>
+                <small class="hint">Lanczos, local, no detail invented. Higher = sharper + slower. Tags stay aligned.</small>
+                <button class="ghost wide" onclick={() => doUpscale(img)} disabled={imgLoading[img.id]}>
+                  {imgLoading[img.id] ? 'Upscaling...' : 'Upscale image'}</button>
+              {/if}
+            </details>
             <button class="ghost wide del-analysis" onclick={() => clearAnalysis(img)}
                     disabled={!img.analyzed}>Delete history</button>
             <label class="checkrow link-check">
@@ -683,25 +778,131 @@
     <div class="lightbox-inner" role="presentation" onclick={e => e.stopPropagation()}>
       <div class="lightbox-bar">
         <span><b>{lightbox.name}</b>
-          <span class="pill {lightbox.method === 'detection' ? 'det' : 'dens'}">{label(lightbox.method)} - {lightbox.count}</span></span>
+          <span class="pill {lightbox.method === 'detection' ? 'det' : 'dens'}">{label(lightbox.method)} - {lightbox.count}</span>
+          {#if lightbox.dims}<span class="lb-dims">{lightbox.dims[0]}×{lightbox.dims[1]} px</span>{/if}
+          {#if lightbox.upscaled}<span class="pill up">×{lightbox.upscaled.factor} upscaled</span>{/if}</span>
+        <span class="lb-nav">
+          <button class="ghost sm navbtn" onclick={() => switchLightbox(-1)} disabled={lbIdx <= 0}>‹</button>
+          {#if lbIdx > 0}<img class="navthumb" src={images[lbIdx-1].thumb} alt="prev" />{:else}<span class="navthumb placeholder"></span>{/if}
+          <span class="vlabel">{lbIdx + 1}/{images.length}</span>
+          {#if lbIdx < images.length - 1}<img class="navthumb" src={images[lbIdx+1].thumb} alt="next" />{:else}<span class="navthumb placeholder"></span>{/if}
+          <button class="ghost sm navbtn" onclick={() => switchLightbox(1)} disabled={lbIdx >= images.length - 1}>›</button>
+        </span>
         <span class="row">
           <button class="ghost" onclick={goFullscreen}>Fullscreen</button>
+          <button class="ghost" onclick={clearTags} disabled={!(lightbox.tags || []).length}>Clear tags</button>
           <button class="ghost" onclick={() => lightbox = null}>Close</button></span>
         </div>
         <div class="lightbox-bar tagbar">
           <span class="count-bd">model: {lightbox.count ?? 0}{#if lightbox.manual_delta} · manual: {lightbox.manual_delta > 0 ? '+' : ''}{lightbox.manual_delta}{/if} · <b>total: {lightbox.total_count ?? lightbox.count ?? 0}</b></span>
+          <span class="lb-prog" class:on={current === lightbox.id || imgLoading[lightbox.id]}>
+            <span class="lb-prog-label">{imgLoading[lightbox.id] ? "Upscaling…" : "Analyzing…"}</span>
+            <span class="lb-prog-bar"><span class="lb-prog-fill"></span></span></span>
           <span class="row">
             {#if tagMode}
               <button class:active={tagKind==='add'} onclick={() => tagKind='add'}>+ missed</button>
               <button class:active={tagKind==='sub'} onclick={() => tagKind='sub'}>− false</button>
-              <button class="ghost" onclick={clearTags} disabled={!(lightbox.tags || []).length}>Clear</button>
             {/if}
             <button class:active={tagMode} onclick={() => tagMode = !tagMode}>{tagMode ? 'Tagging on' : 'Tag mode'}</button>
             <span class="zoomctl">zoom <input type="range" min="1" max="5" step="0.05" bind:value={zoom} /> {Math.round(zoom*100)}%</span></span>
       </div>
+      <div class="lb-toolbar">
+        <div class="lb-panel">
+          <h4>Upscale {lightbox.upscaled ? "" : "· ×" + (lightbox.local?.upscale_factor ?? 1.5).toFixed(1)}</h4>
+          {#if lightbox.upscaled}
+            <div class="lb-row"><span class="vlabel">×{lightbox.upscaled.factor} done</span></div>
+            <button class="ghost sm wide" onclick={() => doRevertUpscale(lightbox)}>Revert</button>
+          {:else}
+            <label class="field slider-only">
+              <input type="range" min="1.1" max="4" step="0.1"
+                     value={lightbox.local?.upscale_factor ?? 1.5}
+                     oninput={(e) => { lightbox.local = { ...(lightbox.local || {}), upscale_factor: parseFloat(e.target.value) } }} /></label>
+            <label class="field"><span>Method</span>
+              <select bind:value={lightbox.local.upscale_method}>
+                <option value="lanczos">Lanczos</option>
+                <option value="bicubic">Bicubic</option>
+                <option value="bilinear">Bilinear</option></select></label>
+            <button class="ghost sm wide" onclick={() => doUpscale(lightbox)} disabled={imgLoading[lightbox.id]}>
+              {imgLoading[lightbox.id] ? "Upscaling..." : "Upscale"}</button>
+          {/if}
+        </div>
+
+        <div class="lb-panel">
+          <h4>Analyze</h4>
+          {#if lightbox.total > 1}
+            <div class="lb-row versions">
+              <button class="ghost sm" onclick={() => gotoVersionLb(lightbox.current - 2)} disabled={lightbox.current <= 1}>‹</button>
+              <span class="vlabel">v{lightbox.current}/{lightbox.total}</span>
+              <button class="ghost sm" onclick={() => gotoVersionLb(lightbox.current)} disabled={lightbox.current >= lightbox.total}>›</button>
+            </div>
+          {/if}
+          {#if lightbox.has_result}
+            <div class="segmented sm">
+              <button class:active={lightbox.method==="detection"} disabled={lightbox.det_count == null}
+                onclick={() => setMethodLb("detection")}>Detection</button>
+              <button class:active={lightbox.method==="density"} disabled={lightbox.density_count == null}
+                onclick={() => setMethodLb("density")}>Heatmap</button>
+            </div>
+          {/if}
+          <div class="segmented mode sm">
+            <button class:active={(lightbox.local?.mode||"auto")==="auto"} onclick={() => setModeLb("auto")}>Auto</button>
+            <button class:active={lightbox.local?.mode==="detection"} onclick={() => setModeLb("detection")}>Det</button>
+            <button class:active={lightbox.local?.mode==="density"} onclick={() => setModeLb("density")}>Heat</button>
+          </div>
+          <button class="primary sm wide" onclick={reanalyzeLb} disabled={current === lightbox.id}>
+            {current === lightbox.id ? "Analyzing..." : "Analyze"}</button>
+        </div>
+
+        {#if (lightbox.local?.mode || "auto") !== "density"}
+          <div class="lb-panel">
+            <h4>Detection</h4>
+            <label class="field"><span>Model size</span>
+              <select bind:value={lightbox.local.model}>
+                {#each YOLO_SIZES as y}<option value={y.v}>{y.label}</option>{/each}</select></label>
+          </div>
+        {/if}
+        <div class="lb-panel">
+          <h4>Adjust</h4>
+          {#if (lightbox.local?.mode || "auto") !== "density"}
+            <label class="field"><span>Confidence - {lightbox.local?.conf}</span>
+              <input type="range" min="0.01" max="0.9" step="0.01" bind:value={lightbox.local.conf} /></label>
+            <button class="ghost sm wide" onclick={optimizeLb} disabled={current === lightbox.id}>
+              {current === lightbox.id ? "Analyzing..." : "Analyze confidence"}</button>
+            {#if lightbox._curve?.curve}
+              <div class="sweep-curve">
+                {#each lightbox._curve.curve as pt, i}
+                  <button type="button" class="sweep-pt"
+                          class:win={pt.conf === lightbox._curve.winner_conf}
+                          class:cur={pt.conf === lightbox.local?.conf}
+                          onclick={() => applyConfLb(i, pt.conf)}
+                          title={"conf " + pt.conf + " → " + pt.count + " found"}>
+                    <span class="sp-bar" style="height:{barH(pt.count, lightbox._curve.curve)}%"></span>
+                    <span class="sp-conf">{pt.conf}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+          {:else}
+            <small class="hint">Switch to Auto/Detection to tune confidence.</small>
+          {/if}
+        </div>
+
+        {#if (lightbox.local?.mode || "auto") !== "detection"}
+          <div class="lb-panel">
+            <h4>Model</h4>
+            <label class="field"><span>Density model</span>
+              <select bind:value={lightbox.local.density_model}
+                onchange={() => { const v = dmatrix[lightbox.local.density_model] || []; if (!v.includes(lightbox.local.density_weights)) lightbox.local.density_weights = v[0] }}>
+                {#each Object.keys(dmatrix) as m}<option value={m}>{m}</option>{/each}</select></label>
+            <label class="field"><span>Weights</span>
+              <select bind:value={lightbox.local.density_weights}>
+                {#each (dmatrix[lightbox.local?.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
+          </div>
+        {/if}
+      </div>
       <div class="img-scroll" onpointerdown={midDown} onpointermove={midMove} onpointerup={midUp} onpointerleave={midUp}>
-        <div class="img-stage" class:tagging={tagMode} role="presentation" onclick={onImgClick} style="width: {zoom*100}%;">
-          <img id="lightbox-img" src={lightbox.overlay} alt={lightbox.name} />
+                <div class="img-stage" class:tagging={tagMode} role="presentation" onclick={onImgClick} style="--zoom: {zoom};">
+          <img id="lightbox-img" src={lightbox.overlay || lightbox.image} alt={lightbox.name} />
         {#each (lightbox.tags || []) as t (t.id)}
           <button class="marker {t.kind}" style="left:{t.x*100}%; top:{t.y*100}%"
             title="remove" onclick={(e) => { e.stopPropagation(); removeTag(t.id) }}>
@@ -742,7 +943,7 @@
   .versions-top { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 2;
     display: flex; align-items: center; gap: 8px; background: #000a; padding: 3px 8px; border-radius: 99px; font-size: 12px; color: #fff; }
   .img-btn { padding: 0; border: none; background: none; width: 100%; cursor: zoom-in; display: block; }
-  .tile-img img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+  .tile-img img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: contain; background: #0b0f16; }
   .remove { position: absolute; top: 8px; right: 8px; background: #000b; color: #fff; border: none; border-radius: 8px; padding: 4px 9px; }
   .remove:hover { background: #c0392b; }
   .toggle-orig { position: absolute; bottom: 8px; right: 8px; background: #000a; color: #fff; border: none;
@@ -771,16 +972,46 @@
   .segmented:not(.mode) button.active:first-child { background: var(--det); color: #fff; }
   .segmented:not(.mode) button.active:last-child { background: var(--dens); color: #fff; }
   .tune { margin-top: 10px; padding-top: 6px; }
+  .tune + .tune { margin-top: 2px; padding-top: 2px; }
   .tune summary { font-size: 12px; color: var(--muted); }
   .link-check { margin-top: 9px; }
   .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.9); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
   .lightbox-inner { max-width: 96vw; max-height: 96vh; display: flex; flex-direction: column; gap: 10px; }
-  .lightbox-bar { display: flex; justify-content: space-between; align-items: center; color: #fff; gap: 12px; flex-wrap: wrap; }
+  .lightbox-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; color: #fff; gap: 12px; }
+  .lightbox-bar > span:first-child { justify-self: start; min-width: 0; overflow: hidden; }
+  .lightbox-bar > .lb-nav { justify-self: center; }
+  .lightbox-bar > .row { justify-self: end; }
+  .lb-dims { font-size: 12px; color: var(--muted); }
+  .pill.up { background: #2a2017; border: 1px solid #5a3d28; color: var(--dens); }
+  .upscale-row { display: flex; gap: 8px; margin-top: 6px; }
   .img-scroll { width: 88vw; height: 80vh; overflow: auto; border-radius: 10px; background: #0b0f16; scrollbar-gutter: stable both-edges; }
   .lightbox-inner:fullscreen { width: 100vw; height: 100vh; background: var(--bg); padding: 12px; box-sizing: border-box; }
   .lightbox-inner:fullscreen .img-scroll { width: 100%; height: calc(100vh - 120px); }
-  .img-stage { position: relative; line-height: 0; }
-  .lightbox img { width: 100%; height: auto; display: block; object-fit: contain; border-radius: 10px; }
+  .img-stage { position: relative; line-height: 0; width: 100%;
+    display: flex; align-items: center; justify-content: center; }
+  #lightbox-img { max-width: calc(100% * var(--zoom, 1)); max-height: calc((80vh - 8px) * var(--zoom, 1));
+    width: auto; height: auto; object-fit: contain; }
+  .lb-nav { display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; }
+  .lb-nav .navthumb { width: 52px !important; height: 36px !important; object-fit: contain; background: #0b0f16;
+    border-radius: 4px; vertical-align: middle; flex: 0 0 auto; display: block; }
+  .lb-nav .navbtn { padding: 6px 14px; line-height: 1; font-size: 16px; min-width: 36px; }
+  .lb-nav .navthumb.placeholder { background: rgba(255,255,255,.05) !important; border: 1px dashed var(--line); }
+  .lb-nav .vlabel { min-width: 34px; text-align: center; }
+  .lb-toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .lb-panel { flex: 1 1 200px; min-width: 180px; max-width: 260px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .lb-panel h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  .lb-panel .field, .lb-panel .segmented, .lb-panel .sweep-curve { width: 100%; }
+  .field.slider-only { margin-top: 4px; }
+  .lb-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .vlabel { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .sm.wide { width: 100%; margin-top: 6px; }
+  .lb-tool { width: 260px; align-self: flex-start; background: rgba(14,18,24,.92);
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px;
+    margin: 0 !important; backdrop-filter: blur(4px); }
+  .lb-tool summary { color: #fff; cursor: pointer; text-align: center; font-size: 12px; }
+  .lb-tool[open] { box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+  .lightbox img:not(.navthumb):not(#lightbox-img) { width: 100%; height: auto; display: block; object-fit: contain; border-radius: 10px; }
   .img-stage.tagging { cursor: crosshair; }
   .marker { position: absolute; transform: translate(-50%, -50%); width: 22px; height: 22px;
     border-radius: 50%; border: 2px solid #fff; font-size: 13px; font-weight: 700; line-height: 1;
@@ -788,6 +1019,14 @@
   .marker.add { background: var(--mint); } .marker.sub { background: var(--dens); }
   .tagbar { color: #fff; }
   .count-bd { font-size: 13px; }
+  .lb-prog { display: inline-flex; align-items: center; gap: 8px; margin-left: 14px;
+    min-width: 160px; opacity: 0; transition: opacity .2s; }
+  .lb-prog.on { opacity: 1; }
+  .lb-prog-label { font-size: 12px; color: var(--accent); white-space: nowrap; }
+  .lb-prog-bar { flex: 1; height: 4px; background: var(--line); border-radius: 99px; overflow: hidden; }
+  .lb-prog-fill { display: block; height: 100%; width: 40%; background: var(--accent);
+    border-radius: 99px; animation: sweep 1.1s ease-in-out infinite; }
+  @keyframes sweep { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
   .tagbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .tagbar button { padding: 5px 10px; font-size: 12px; }
   .tagbar .row { gap: 6px; flex-wrap: nowrap; align-items: center; }
@@ -841,10 +1080,10 @@
   .err-msg { color: #e0a073; font-size: 11px; word-break: break-word; }
 
   .gallery-header { background: var(--panel); border: 1px solid var(--line);
-    border-radius: 14px; padding: 14px 18px; margin-bottom: 16px;
-    display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto;
-    gap: 12px 20px; align-items: center; }
-  .gh-left { display: flex; align-items: baseline; gap: 8px; }
+    border-radius: 14px; padding: 10px 18px; margin-bottom: 16px;
+    display: grid; grid-template-columns: auto 1fr;
+    gap: 8px 20px; align-items: center; }
+  .gh-left { display: flex; align-items: center; gap: 8px; }
   .gh-count { font-size: 26px; font-weight: 700; line-height: 1; color: var(--ink); }
   .gh-label { font-size: 13px; color: var(--muted); }
   .gh-linked { font-size: 12px; color: var(--dens); border: 1px solid #5a3d28;
@@ -857,11 +1096,13 @@
   .gh-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
   .gh-btn:disabled { opacity: .35; cursor: default; }
   .gh-sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; }
-  .gh-progress { grid-column: 1 / -1; height: 4px; background: var(--line);
-    border-radius: 99px; overflow: hidden; opacity: 0; transition: opacity .2s; }
+  .gh-progress { grid-column: 1 / -1; height: 0; background: var(--line);
+    border-radius: 99px; overflow: hidden; opacity: 0; transition: opacity .2s, height .2s; }
+  .gh-progress.active { height: 4px; }
   .gh-progress.active { opacity: 1; }
   .gh-progress .fill { height: 100%; background: var(--accent); transition: width .25s; }
-  .gh-status { grid-column: 1 / -1; font-size: 12px; color: var(--muted);
-    height: 15px; line-height: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: -6px; }
+  .gh-status-inline { font-size: 12px; color: var(--muted); margin-left: 10px;
+    max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    align-self: center; }
   a { text-decoration: none; }
 </style>

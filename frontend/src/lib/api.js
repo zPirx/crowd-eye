@@ -19,6 +19,18 @@ export async function clearTags(id) {
   const fd = new FormData(); fd.append('id', id)
   return (await fetch('/api/clear_tags', { method: 'POST', body: fd })).json()
 }
+export async function upscale(id, factor, method = 'lanczos') {
+  const fd = new FormData(); fd.append('id', id); fd.append('factor', factor); fd.append('method', method)
+  return (await fetch('/api/upscale', { method: 'POST', body: fd })).json()
+}
+export async function revertUpscale(id) {
+  const fd = new FormData(); fd.append('id', id)
+  return (await fetch('/api/revert_upscale', { method: 'POST', body: fd })).json()
+}
+export async function discardOriginal(id) {
+  const fd = new FormData(); fd.append('id', id)
+  return (await fetch('/api/discard_original', { method: 'POST', body: fd })).json()
+}
 export async function untag(id, index) {
   const fd = new FormData(); fd.append('id', id); fd.append('index', index)
   return (await fetch('/api/untag', { method: 'POST', body: fd })).json()
