@@ -386,7 +386,8 @@ def render_both(record):
         det_img = base.copy()
     if record.get("dmap") is not None:
         dens_img = density_overlay(record["path"], record["dmap"],
-                                   vmax=record.get("heat_vmax"))
+                                   vmax=record.get("heat_vmax"),
+                                   gamma=record.get("heat_gamma") or 0.6)
     else:
         dens_img = base.copy()
     return det_img, dens_img
@@ -396,7 +397,8 @@ def render(record):
     """Produce the overlay image for the record's CURRENT method."""
     if record["method"] == "density":
         return density_overlay(record["path"], record["dmap"],
-                               vmax=record.get("heat_vmax"))
+                               vmax=record.get("heat_vmax"),
+                               gamma=record.get("heat_gamma") or 0.6)
     return detection_overlay(record["path"], record["preds"])
 
 

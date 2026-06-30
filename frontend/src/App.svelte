@@ -113,7 +113,7 @@
         status = 'Session was reset - reloading gallery...'
         await resyncGallery(); return
       }
-      images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+      images = images.map(i => i.id === img.id ? { ...i, ...res, local: { ...i.local, mode: res.method || i.local?.mode } } : i)
       progress = { ...progress, done: progress.done + 1 }
     }
     current = null; analyzing = false; status = 'Done - ' + progress.total + ' analyzed'
@@ -129,7 +129,7 @@
       return
     }
     imgLoading = { ...imgLoading, [img.id]: true }
-    images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+    images = images.map(i => i.id === img.id ? { ...i, ...res, local: { ...i.local, mode: res.method || i.local?.mode } } : i)
     current = null; status = ''
   }
 
@@ -318,6 +318,19 @@
     status = 'Settings applied to all images'
   }
 
+  async function rerenderHeat(img) {
+    if (!img.has_result || (img.density_count == null && img.method !== "density")) return
+    const v = img.current - 1
+    const res = await api.rerenderHeat(img.id, v, img.local.heat_vmax, img.local.heat_gamma ?? 0.6)
+    if (res.needs_reanalyze) { img._heat_stale = true; images = images.map(i => i.id===img.id ? {...i} : i); return }
+    img._heat_stale = false
+    const od = res.overlay_dens
+    images = images.map(i => i.id===img.id ? {...i, overlay_dens: od, overlay: (i.method==="density"? od : i.overlay)} : i)
+    if (lightbox && lightbox.id===img.id) lightbox = {...lightbox, overlay_dens: od, overlay: (lightbox.method==="density"? od : lightbox.overlay)}
+  }
+  let _heatT
+  function rerenderHeatDebounced(img) { clearTimeout(_heatT); _heatT = setTimeout(() => rerenderHeat(img), 30) }
+
   async function doUpscale(img) {
     const f = img.local?.upscale_factor ?? 1.5
     const meth = img.local?.upscale_method ?? "lanczos"
@@ -375,7 +388,12 @@
     if (!lightbox) return
     await reanalyzeOne(lightbox)
     const m = images.find(i => i.id === lightbox.id)
-    if (m) lightbox = { ...lightbox, ...m }
+    if (m) {
+      // resolved method should drive the Adjust tab: drop the sticky tab so tabForMode re-derives
+      const nl = { ...(lightbox.local || {}), ...(m.local || {}) }
+      delete nl.adjust_tab
+      lightbox = { ...lightbox, ...m, local: nl }
+    }
   }
   function setMethodLb(method) {
     if (!lightbox) return
@@ -384,9 +402,26 @@
     const count = method === 'detection' ? lightbox.det_count : lightbox.density_count
     lightbox = { ...lightbox, method, overlay, count }
   }
+  function tabForMode(lb) {
+    const m = lb.local?.mode || "auto"
+    if (m === "detection") return "det"
+    if (m === "density") return "heat"
+    // auto: follow whatever the analysis resolved to, else default detection
+    return lb.method === "density" ? "heat" : "det"
+  }
   function setModeLb(mode) {
     if (!lightbox) return
-    lightbox = { ...lightbox, local: { ...(lightbox.local || {}), mode } }
+    const nl = { ...(lightbox.local || {}), mode }
+    nl.adjust_tab = mode === "detection" ? "det" : mode === "density" ? "heat" : (nl.adjust_tab || tabForMode(lightbox))
+    lightbox = { ...lightbox, local: nl }
+    // mode select swaps the shown overlay; auto restores the auto-routed method
+    const want = mode === "auto" ? lightbox.auto_method : mode
+    if (want === "detection" && lightbox.det_count != null) setMethodLb("detection")
+    else if (want === "density" && lightbox.density_count != null) setMethodLb("density")
+  }
+  function setAdjustTab(tab) {
+    if (!lightbox) return
+    lightbox = { ...lightbox, local: { ...(lightbox.local || {}), adjust_tab: tab } }
   }
   async function optimizeLb() {
     if (!lightbox) return
@@ -633,24 +668,17 @@
               {:else if img.error}<span class="pill err" title={img.error}>error</span>
               {:else}<span class="pill idle">queued</span>{/if}
             </div>
-            <div class="segmented" class:disabled={!img.has_result}>
-              <button class:active={img.method==='detection'}
-                disabled={!img.has_result || img.det_count == null}
-                title={img.det_count == null ? 'Not computed in this analysis' : ''}
-                onclick={() => setMethodLocal(img.id,'detection')}>Detection</button>
-              <button class:active={img.method==='density'}
-                disabled={!img.has_result || img.density_count == null}
-                title={img.density_count == null ? 'Not computed in this analysis' : ''}
-                onclick={() => setMethodLocal(img.id,'density')}>Heatmap</button>
-            </div>
             {#if img.error}
               <button class="primary wide" onclick={() => reanalyzeOne(img)}>Retry analysis</button>
               <p class="muted small err-msg">{img.error}</p>
             {/if}
             <div class="segmented mode sm tile-mode">
-              <button class:active={img.local.mode==='auto'} onclick={() => img.local.mode='auto'}>Auto</button>
-              <button class:active={img.local.mode==='detection'} onclick={() => img.local.mode='detection'}>Detection</button>
-              <button class:active={img.local.mode==='density'} onclick={() => img.local.mode='density'}>Heatmap</button>
+              <button class:active={img.local.mode==='auto'}
+                onclick={() => { img.local.mode='auto'; const am=img.auto_method; if (am==='detection' && img.det_count!=null) setMethodLocal(img.id,'detection'); else if (am==='density' && img.density_count!=null) setMethodLocal(img.id,'density') }}>Auto</button>
+              <button class:active={img.local.mode==='detection'}
+                onclick={() => { img.local.mode='detection'; if (img.det_count != null) setMethodLocal(img.id,'detection') }}>Detection</button>
+              <button class:active={img.local.mode==='density'}
+                onclick={() => { img.local.mode='density'; if (img.density_count != null) setMethodLocal(img.id,'density') }}>Heatmap</button>
             </div>
             <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}
                     disabled={current === img.id}>
@@ -717,8 +745,14 @@
                 <label class="field"><span>Density weights</span>
                   <select bind:value={img.local.density_weights}>
                     {#each (dmatrix[img.local.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
-                <label class="field"><span>Heatmap scale - {img.local.heat_vmax}</span>
-                  <input type="range" min="0.05" max="1.0" step="0.05" bind:value={img.local.heat_vmax} /></label>
+                <label class="field inline"><span>Scale {img.local.heat_vmax}</span>
+                  <input type="range" min="0.05" max="1.0" step="0.05" bind:value={img.local.heat_vmax}
+                         onchange={() => rerenderHeat(img)} /></label>
+                <label class="field inline"><span>Gamma {(img.local.heat_gamma ?? 0.6).toFixed(2)}</span>
+                  <input type="range" min="0.2" max="2.0" step="0.05" value={img.local.heat_gamma ?? 0.6}
+                         oninput={(e) => img.local.heat_gamma = parseFloat(e.target.value)}
+                         onchange={() => rerenderHeat(img)} /></label>
+                {#if img._heat_stale}<small class="hint">Re-analyze in Heatmap mode to enable live tuning.</small>{/if}
                 <button class="ghost wide auto-tune" onclick={() => optimizeDensityOne(img)}
                         disabled={current === img.id}
                         title="Runs every density model/weights combo - slow, may download weights">
@@ -844,14 +878,6 @@
               <button class="ghost sm" onclick={() => gotoVersionLb(lightbox.current)} disabled={lightbox.current >= lightbox.total}>›</button>
             </div>
           {/if}
-          {#if lightbox.has_result}
-            <div class="segmented sm">
-              <button class:active={lightbox.method==="detection"} disabled={lightbox.det_count == null}
-                onclick={() => setMethodLb("detection")}>Detection</button>
-              <button class:active={lightbox.method==="density"} disabled={lightbox.density_count == null}
-                onclick={() => setMethodLb("density")}>Heatmap</button>
-            </div>
-          {/if}
           <div class="segmented mode sm">
             <button class:active={(lightbox.local?.mode||"auto")==="auto"} onclick={() => setModeLb("auto")}>Auto</button>
             <button class:active={lightbox.local?.mode==="detection"} onclick={() => setModeLb("detection")}>Det</button>
@@ -861,17 +887,15 @@
             {current === lightbox.id ? "Analyzing..." : "Analyze"}</button>
         </div>
 
-        {#if (lightbox.local?.mode || "auto") !== "density"}
-          <div class="lb-panel">
-            <h4>Detection</h4>
-            <label class="field"><span>Model size</span>
-              <select bind:value={lightbox.local.model}>
-                {#each YOLO_SIZES as y}<option value={y.v}>{y.label}</option>{/each}</select></label>
-          </div>
-        {/if}
         <div class="lb-panel">
           <h4>Adjust</h4>
-          {#if (lightbox.local?.mode || "auto") !== "density"}
+          <div class="segmented sm">
+            <button class:active={(lightbox.local?.adjust_tab || tabForMode(lightbox))==="det"}
+              onclick={() => setAdjustTab("det")}>Detection</button>
+            <button class:active={(lightbox.local?.adjust_tab || tabForMode(lightbox))==="heat"}
+              onclick={() => setAdjustTab("heat")}>Heatmap</button>
+          </div>
+          {#if (lightbox.local?.adjust_tab || tabForMode(lightbox)) !== "heat"}
             <label class="field"><span>Confidence - {lightbox.local?.conf}</span>
               <input type="range" min="0.01" max="0.9" step="0.01" bind:value={lightbox.local.conf} /></label>
             <button class="ghost sm wide" onclick={optimizeLb} disabled={current === lightbox.id}>
@@ -891,22 +915,34 @@
               </div>
             {/if}
           {:else}
-            <small class="hint">Switch to Auto/Detection to tune confidence.</small>
+            <label class="field inline"><span>Scale {lightbox.local.heat_vmax}</span>
+              <input type="range" min="0.05" max="1.0" step="0.05" bind:value={lightbox.local.heat_vmax}
+                     onchange={() => rerenderHeat(lightbox)} /></label>
+            <label class="field inline"><span>Gamma {(lightbox.local.heat_gamma ?? 0.6).toFixed(2)}</span>
+              <input type="range" min="0.2" max="2.0" step="0.05" value={lightbox.local.heat_gamma ?? 0.6}
+                     oninput={(e) => lightbox.local.heat_gamma = parseFloat(e.target.value)}
+                     onchange={() => rerenderHeat(lightbox)} /></label>
+            {#if lightbox._heat_stale}<small class="hint">Re-analyze in Heatmap mode to enable live tuning.</small>{/if}
           {/if}
         </div>
 
-        {#if (lightbox.local?.mode || "auto") !== "detection"}
-          <div class="lb-panel">
-            <h4>Model</h4>
-            <label class="field"><span>Density model</span>
-              <select bind:value={lightbox.local.density_model}
-                onchange={() => { const v = dmatrix[lightbox.local.density_model] || []; if (!v.includes(lightbox.local.density_weights)) lightbox.local.density_weights = v[0] }}>
-                {#each Object.keys(dmatrix) as m}<option value={m}>{m}</option>{/each}</select></label>
-            <label class="field"><span>Weights</span>
-              <select bind:value={lightbox.local.density_weights}>
-                {#each (dmatrix[lightbox.local?.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
-          </div>
-        {/if}
+        <div class="lb-panel" style={(lightbox.local?.mode || "auto") === "density" ? "opacity:.4" : ""}>
+          <h4>Detection</h4>
+          <label class="field"><span>Model size</span>
+            <select bind:value={lightbox.local.model} disabled={(lightbox.local?.mode || "auto") === "density"}>
+              {#each YOLO_SIZES as y}<option value={y.v}>{y.label}</option>{/each}</select></label>
+        </div>
+
+        <div class="lb-panel" style={(lightbox.local?.mode || "auto") === "detection" ? "opacity:.4" : ""}>
+          <h4>Heatmap</h4>
+          <label class="field"><span>Density model</span>
+            <select bind:value={lightbox.local.density_model} disabled={(lightbox.local?.mode || "auto") === "detection"}
+              onchange={() => { const v = dmatrix[lightbox.local.density_model] || []; if (!v.includes(lightbox.local.density_weights)) lightbox.local.density_weights = v[0] }}>
+              {#each Object.keys(dmatrix) as m}<option value={m}>{m}</option>{/each}</select></label>
+          <label class="field"><span>Weights</span>
+            <select bind:value={lightbox.local.density_weights} disabled={(lightbox.local?.mode || "auto") === "detection"}>
+              {#each (dmatrix[lightbox.local?.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
+        </div>
       </div>
       <div class="img-scroll" onpointerdown={midDown} onpointermove={midMove} onpointerup={midUp} onpointerleave={midUp}>
                 <div class="img-stage" class:tagging={tagMode} role="presentation" onclick={onImgClick} style="--zoom: {zoom};">

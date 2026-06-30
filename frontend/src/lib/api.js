@@ -79,6 +79,12 @@ export async function clearAllAnalyses() {
 export async function clearAll() { return (await fetch('/api/clear', { method: 'POST' })).json() }
 export function exportUrl(fmt) { return `/api/export?fmt=${fmt}` }
 
+export async function rerenderHeat(id, version, heat_vmax, heat_gamma) {
+  const fd = new FormData(); fd.append('id', id); fd.append('version', version)
+  fd.append('heat_vmax', heat_vmax); fd.append('heat_gamma', heat_gamma)
+  return (await fetch('/api/rerender_heat', { method: 'POST', body: fd })).json()
+}
+
 export async function optimize(id, settings) {
   const fd = new FormData(); fd.append('id', id); fd.append('settings', JSON.stringify(settings))
   return (await fetch('/api/optimize', { method: 'POST', body: fd })).json()

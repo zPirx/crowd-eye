@@ -25,6 +25,7 @@ BASE_DIR = Path(__file__).resolve().parent  # portable: project root = this file
 # Stable storage (NOT /tmp) so data survives reboot.
 DATA = BASE_DIR / ".crowddata"
 UPLOADS, OVERLAYS, THUMBS = DATA / "uploads", DATA / "overlays", DATA / "thumbs"
+DMAPS = DATA / "dmaps"
 for d in (UPLOADS, OVERLAYS, THUMBS):
     d.mkdir(parents=True, exist_ok=True)
 MANIFEST = DATA / "manifest.json"
@@ -44,6 +45,11 @@ def overlays_dir():
 
 def thumbs_dir():
     return THUMBS
+
+def dmaps_dir():
+    d = DMAPS
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 def manifest_path():
     return MANIFEST
@@ -577,6 +583,12 @@ async def commit_preview(id: str = Form(...)):
         src = overlays_dir() / f"{id}_preview_{suffix}.jpg"
         if src.exists():
             shutil.copyfile(src, overlays_dir() / f"{id}_{version}_{suffix}.jpg")
+    if rec.get("dmap") is not None:
+        try:
+            import numpy as _np
+            _np.save(dmaps_dir() / f"{id}_{version}.npy", _np.asarray(rec["dmap"], dtype="float32"))
+        except Exception as _e:
+            print(f"[dmap] persist failed: {_e}")
     slim = {k: v for k, v in rec.items() if k not in ("preds", "dmap", "_cache")}
     it["analyses"].append({"version": version, "record": slim,
                            "settings": it["preview"]["settings"]})
@@ -648,6 +660,45 @@ async def select_version(id: str = Form(...), index: int = Form(...)):
         it["preview"] = None; it["candidates"] = None   # selecting a saved version drops preview
         save_manifest()
     return public(id)
+
+
+@app.post("/api/rerender_heat")
+async def rerender_heat(id: str = Form(...), version: int = Form(...),
+                        heat_vmax: float = Form(None), heat_gamma: float = Form(None)):
+    """Re-render ONE version's density overlay with new display params (vmax/gamma).
+    Display-only: the count is the dmap sum, computed at analyze time - UNCHANGED here.
+    Loads the cached dmap (in-STATE) or the persisted .npy; if neither exists (legacy
+    item analyzed before .npy persistence) returns needs_reanalyze so the UI can offer
+    a one-time re-run."""
+    import numpy as np
+    it = STATE["items"].get(id)
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    # find the dmap: prefer a live record, else the persisted .npy
+    dmap = None
+    for a in it.get("analyses", []):
+        if a["version"] == version:
+            dmap = a["record"].get("dmap")
+            break
+    if dmap is None:
+        npy = dmaps_dir() / f"{id}_{version}.npy"
+        if npy.exists():
+            dmap = np.load(npy)
+    if dmap is None:
+        return {"needs_reanalyze": True}
+    path = it["path"]
+    vmax = heat_vmax if heat_vmax else None
+    gamma = heat_gamma if heat_gamma else 0.6
+    img = engine.density_overlay(path, dmap, vmax=vmax, gamma=gamma)
+    img.save(overlays_dir() / f"{id}_{version}_dens.jpg", quality=85)
+    # remember the chosen display params on the version record
+    for a in it.get("analyses", []):
+        if a["version"] == version:
+            a["record"]["heat_vmax"] = vmax
+            a["record"]["heat_gamma"] = gamma
+    save_manifest()
+    tok = _tok()
+    return {"ok": True, "overlay_dens": f"/files/overlays/{id}_{version}_dens.jpg?t={tok}"}
 
 
 @app.post("/api/override")

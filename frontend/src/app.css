@@ -29,12 +29,33 @@ input[type=text], select {
   font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line);
   border-radius: 9px; background: var(--panel); color: var(--ink);
 }
-input[type=range] { width: 100%; accent-color: var(--accent); }
+input[type=range] {
+  width: 100%; accent-color: var(--accent);
+  -webkit-appearance: none; appearance: none; background: transparent;
+}
+input[type=range]::-webkit-slider-runnable-track {
+  height: 3px; border-radius: 3px; background: var(--line);
+}
+input[type=range]::-moz-range-track {
+  height: 3px; border-radius: 3px; background: var(--line);
+}
+input[type=range]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 13px; height: 13px; margin-top: -5px;
+  border-radius: 50%; background: var(--accent); border: none;
+}
+input[type=range]::-moz-range-thumb {
+  width: 13px; height: 13px; border: none;
+  border-radius: 50%; background: var(--accent);
+}
 input[type=checkbox] { accent-color: var(--accent); }
 input[type=file] { font-size: 12px; color: var(--muted); }
 
 label.field { display: block; margin: 10px 0; font-size: 12px; color: var(--muted); }
 label.field span { display: block; margin-bottom: 5px; }
+label.field.inline { display: flex; align-items: center; gap: 8px; }
+label.field.inline span { display: inline; margin: 0; white-space: nowrap; min-width: 78px; }
+label.field.inline input[type=range] { flex: 1; }
 .card { background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); padding: 16px; }
 details summary { cursor: pointer; font-size: 13px; padding: 7px 0; color: var(--ink); }
