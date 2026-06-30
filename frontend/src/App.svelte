@@ -813,17 +813,25 @@
             <div class="lb-row"><span class="vlabel">×{lightbox.upscaled.factor} done</span></div>
             <button class="ghost sm wide" onclick={() => doRevertUpscale(lightbox)}>Revert</button>
           {:else}
-            <label class="field slider-only">
-              <input type="range" min="1.1" max="4" step="0.1"
-                     value={lightbox.local?.upscale_factor ?? 1.5}
-                     oninput={(e) => { lightbox.local = { ...(lightbox.local || {}), upscale_factor: parseFloat(e.target.value) } }} /></label>
-            <label class="field"><span>Method</span>
-              <select bind:value={lightbox.local.upscale_method}>
+            <div class="upscale-controls">
+              <label class="field slider-only">
+                <input type="range" min="1.1" max="4" step="0.1"
+                       value={lightbox.local?.upscale_factor ?? 1.5}
+                       oninput={(e) => { lightbox.local = { ...(lightbox.local || {}), upscale_factor: parseFloat(e.target.value) } }} /></label>
+              <select class="method-sel" bind:value={lightbox.local.upscale_method}>
                 <option value="lanczos">Lanczos</option>
                 <option value="bicubic">Bicubic</option>
-                <option value="bilinear">Bilinear</option></select></label>
+                <option value="bilinear">Bilinear</option></select>
+            </div>
             <button class="ghost sm wide" onclick={() => doUpscale(lightbox)} disabled={imgLoading[lightbox.id]}>
               {imgLoading[lightbox.id] ? "Upscaling..." : "Upscale"}</button>
+            <details class="adjust-box" open={lightbox.local?.adjust_open ?? false}
+                     ontoggle={(e) => { lightbox.local = { ...(lightbox.local || {}), adjust_open: e.target.open } }}>
+              <summary>Adjust</summary>
+              <div class="adjust-pop">
+                <small class="hint">Classical resample - factor is the only parameter.</small>
+              </div>
+            </details>
           {/if}
         </div>
 
@@ -984,6 +992,15 @@
   .lb-dims { font-size: 12px; color: var(--muted); }
   .pill.up { background: #2a2017; border: 1px solid #5a3d28; color: var(--dens); }
   .upscale-row { display: flex; gap: 8px; margin-top: 6px; }
+  .upscale-controls { display: flex; flex-direction: column; gap: 6px; }
+  .upscale-controls .slider-only { margin: 0; min-width: 0; }
+  .upscale-controls .slider-only input { width: 100%; }
+  .method-sel { width: 100%; font-size: 13px; }
+  .adjust-box { margin-top: 4px; position: relative; }
+  .adjust-box summary { cursor: pointer; font-size: 11px; opacity: .7; letter-spacing: .04em; }
+  .adjust-pop { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; margin-top: 4px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    padding: 8px 10px; box-shadow: 0 8px 22px rgba(0,0,0,.55); }
   .img-scroll { width: 88vw; height: 80vh; overflow: auto; border-radius: 10px; background: #0b0f16; scrollbar-gutter: stable both-edges; }
   .lightbox-inner:fullscreen { width: 100vw; height: 100vh; background: var(--bg); padding: 12px; box-sizing: border-box; }
   .lightbox-inner:fullscreen .img-scroll { width: 100%; height: calc(100vh - 120px); }
