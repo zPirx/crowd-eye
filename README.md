@@ -19,6 +19,8 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 - Auto-routing between detection and heatmap (overrideable per image)
 - Three analysis modes: Auto / Detection-only / Heatmap-only
 - Per-image tuning (confidence, tile size, density model+weights) + re-analyze
+- Live heatmap tuning: scale (vmax) and gamma sliders re-render the overlay instantly
+  (display-only - they change how the heatmap looks, never the count)
 - Confidence analysis: chart detection count vs confidence and pick a confidence
   straight off the graph (a stability heuristic, not a ground-truth "best")
 - Heatmap model comparison: run every density model/weights combo with live
