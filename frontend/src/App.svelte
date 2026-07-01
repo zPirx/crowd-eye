@@ -347,6 +347,19 @@
   }
   async function doRevertUpscale(img) {
     const res = await api.revertUpscale(img.id)
+    if (res && !res.error) {
+      const bust = "?t=" + Date.now()
+      const od = (res.overlay_det || "") + bust
+      const ov = (res.overlay_dens || "") + bust
+      images = images.map(i => i.id === res.id
+        ? { ...i, ...res, overlay_det: od, overlay_dens: ov,
+            overlay: (res.method === "density" ? ov : od) }
+        : i)
+      if (lightbox && lightbox.id === res.id)
+        lightbox = { ...lightbox, ...res, overlay_det: od, overlay_dens: ov,
+                     overlay: (res.method === "density" ? ov : od) }
+    }
+    return
     if (res && !res.error) { images = images.map(i => i.id === res.id ? { ...i, ...res } : i); if (lightbox && lightbox.id === res.id) lightbox = { ...lightbox, ...res }; status = 'Reverted to original' }
   }
   async function persist() { await api.saveSettings(settings); await api.setOutput(settings.output_dir); status = 'Settings saved' }
@@ -691,9 +704,9 @@
             <div class="segmented mode sm tile-mode">
               <button class:active={img.local.mode==='auto'}
                 onclick={() => { setTileMode(img.id,'auto'); const am=img.auto_method; if (am==='detection' && img.det_count!=null) setMethodLocal(img.id,'detection'); else if (am==='density' && img.density_count!=null) setMethodLocal(img.id,'density') }}>Auto</button>
-              <button class:active={img.local.mode==='detection'} class:routed={img.auto_method==='detection'}
+              <button class:active={img.local.mode==='detection'} class:routed={img.auto_method==='detection'} class:unavail={img.det_count == null}
                 onclick={() => { setTileMode(img.id,'detection'); if (img.det_count != null) setMethodLocal(img.id,'detection') }}>Detection</button>
-              <button class:active={img.local.mode==='density'} class:routed={img.auto_method==='density'}
+              <button class:active={img.local.mode==='density'} class:routed={img.auto_method==='density'} class:unavail={img.density_count == null}
                 onclick={() => { setTileMode(img.id,'density'); if (img.density_count != null) setMethodLocal(img.id,'density') }}>Heatmap</button>
             </div>
             <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}
@@ -795,11 +808,15 @@
               {/if}
             </details>
             <details class="tune upscale-box">
-              <summary>Upscale {img.upscaled ? '(×' + img.upscaled.factor + ' ' + img.upscaled.method + ')' : ''}</summary>
-              {#if img.upscaled}
-                <small class="hint">Upscaled ×{img.upscaled.factor} to {img.upscaled.dims[0]}×{img.upscaled.dims[1]} px. Re-analyze to use the new detail.</small>
+              <summary>Upscale {img.source?.kind === "upscaled" ? '(×' + img.source.factor + ' ' + img.source.method + ')' : ''}</summary>
+              {#if img.source?.kind === "upscaled"}
                 <div class="upscale-row">
-                  <button class="ghost" onclick={() => doRevertUpscale(img)} disabled={img.source?.kind !== "upscaled" && !img.upscaled}>Revert</button>
+                  <select class="method-sel" bind:value={img.local.upscale_method}>
+                    <option value="lanczos">Lanczos</option>
+                    <option value="bicubic">Bicubic</option>
+                    <option value="bilinear">Bilinear</option>
+                    <option value="esrgan">Real-ESRGAN (GPU)</option></select>
+                  <button class="ghost" onclick={() => doRevertUpscale(img)} disabled={img.source?.kind !== "upscaled"}>Revert</button>
                 </div>
               {:else}
                 <label class="field"><span>Factor - ×{(img.local.upscale_factor ?? 1.5).toFixed(1)}</span>
@@ -864,14 +881,14 @@
             </span>
             <button class:active={tagMode} onclick={() => tagMode = !tagMode}>Tag mode</button>
             <button class="ghost" onclick={clearTags} disabled={!(lightbox.tags || []).length}>Clear tags</button>
-            <span class="zoomctl">zoom <input type="range" min="1" max="5" step="0.05" bind:value={zoom} /> {Math.round(zoom*100)}%</span></span>
+            <span class="zoomctl">zoom <input type="range" min="1" max="5" step="0.05" bind:value={zoom} /> {Math.round(zoom*100)}% <span class="zoom-hint">· middle-mouse to pan</span></span></span>
       </div>
       <div class="lb-toolbar">
         <div class="lb-panel">
-          <h4>Upscale {lightbox.upscaled ? "" : "· ×" + (lightbox.local?.upscale_factor ?? 1.5).toFixed(1)}</h4>
-          {#if lightbox.upscaled}
-            <div class="lb-row"><span class="vlabel">×{lightbox.upscaled.factor} done</span></div>
-            <button class="ghost sm wide" onclick={() => doRevertUpscale(lightbox)} disabled={lightbox.source?.kind !== "upscaled" && !lightbox.upscaled}>Revert</button>
+          <h4>Upscale {lightbox.source?.kind === "upscaled" ? "" : "· ×" + (lightbox.local?.upscale_factor ?? 1.5).toFixed(1)}</h4>
+          {#if lightbox.source?.kind === "upscaled"}
+            <div class="lb-row"><span class="vlabel">×{lightbox.source.factor} done</span></div>
+            <button class="ghost sm wide" onclick={() => doRevertUpscale(lightbox)} disabled={lightbox.source?.kind !== "upscaled"}>Revert</button>
           {:else}
             <div class="upscale-controls">
               <label class="field slider-only">
@@ -900,8 +917,8 @@
           <h4>Analyze</h4>
           <div class="segmented mode sm">
             <button class:active={lightbox.local?.mode==="auto"} class:routed={lightbox.auto_method==="auto"} onclick={() => setModeLb("auto")}>Auto</button>
-            <button class:active={lightbox.local?.mode==="detection"} class:routed={lightbox.auto_method==="detection"} onclick={() => setModeLb("detection")}>Det</button>
-            <button class:active={lightbox.local?.mode==="density"} class:routed={lightbox.auto_method==="density"} onclick={() => setModeLb("density")}>Heat</button>
+            <button class:active={lightbox.local?.mode==="detection"} class:routed={lightbox.auto_method==="detection"} class:unavail={lightbox.det_count == null} onclick={() => setModeLb("detection")}>Det</button>
+            <button class:active={lightbox.local?.mode==="density"} class:routed={lightbox.auto_method==="density"} class:unavail={lightbox.density_count == null} onclick={() => setModeLb("density")}>Heat</button>
           </div>
           <button class="primary sm wide" onclick={reanalyzeLb} disabled={current === lightbox.id}>
             {current === lightbox.id ? "Analyzing..." : "Analyze"}</button>
@@ -1072,7 +1089,8 @@
   .lightbox-inner:fullscreen .img-scroll { width: 100%; height: calc(100vh - 120px); }
   .img-stage { position: relative; line-height: 0; width: 100%;
     display: flex; align-items: center; justify-content: center; }
-  #lightbox-img { max-width: calc(100% * var(--zoom, 1)); max-height: calc((80vh - 8px) * var(--zoom, 1));
+  #lightbox-img { max-width: 100%; max-height: calc(80vh - 8px);
+    transform: scale(var(--zoom, 1)); transform-origin: center center;
     width: auto; height: auto; object-fit: contain; }
   .lb-nav { display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; }
   .lb-nav .navthumb { width: 52px !important; height: 36px !important; object-fit: contain; background: #0b0f16;
@@ -1129,6 +1147,7 @@
   .tagkind-slot.on { visibility: visible; }
   .zoomctl { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
   .zoomctl input { width: 110px; accent-color: var(--accent); }
+  .zoom-hint { color: var(--muted); font-size: 11px; }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } .sidebar { position: static; } }
 
   .summary .stat-row { display: flex; gap: 10px; }
@@ -1202,4 +1221,5 @@
     max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     align-self: center; }
   a { text-decoration: none; }
+  .unavail { opacity: .38; }
 </style>

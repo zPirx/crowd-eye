@@ -416,18 +416,53 @@ async def upscale_image(id: str = Form(...), factor: float = Form(1.5),
 
 @app.post("/api/revert_upscale")
 async def revert_upscale(id: str = Form(...)):
+    """Revert the DISPLAYED version to its true original image.
+    If that version had a real result AND auto_analyze_on_upscale is on,
+    re-analyze on the original pixels (count matches the shown image).
+    Other versions are untouched (archive intact)."""
     it = STATE["items"].get(id)
-    if not it or not it.get("upscaled"):
-        return JSONResponse({"error": "not upscaled"}, status_code=400)
-    # Revert ONLY resets the working source to the true original.
-    # History + version-keyed upscaled files are UNTOUCHED (no unlink -> no orphan bug).
+    if not it:
+        return JSONResponse({"error": "unknown id"}, status_code=404)
+    idx = it["current"]
+    if not (0 <= idx < len(it["analyses"])):
+        return JSONResponse({"error": "no version selected"}, status_code=400)
+    a = it["analyses"][idx]
+    if (a.get("source") or {}).get("kind") != "upscaled":
+        return JSONResponse({"error": "version not upscaled"}, status_code=400)
+
+    # true original image bytes
     orig = it.get("orig_path")
-    if orig and Path(orig).exists():
-        it["path"] = orig            # authoritative: back to TRUE original
-    it.pop("upscaled", None)
-    it.pop("orig_path", None)        # working source is original now -> no stale ref
+    orig = orig if (orig and Path(orig).exists()) else it["path"]
+    it["path"] = orig
     it["working_source"] = {"kind": "original"}
-    _regen_thumb(id, it["path"])
+    a["source"] = {"kind": "original", "dims": _img_dims(orig)}
+
+    had_result = a["record"].get("method") not in (None, "error")
+    if had_result and get_settings().get("auto_analyze_on_upscale", True):
+        s = {**DEFAULTS, **(a.get("settings") or {})}
+        try:
+            rec = engine.analyze(orig, s)
+        except Exception as e:
+            rec = {"file": it["name"], "method": "error", "error": str(e)}
+        if rec.get("method") != "error":
+            if rec.get("dmap") is not None:
+                try:
+                    import numpy as _np
+                    _np.save(dmaps_dir() / f"{id}_{a['version']}.npy",
+                             _np.asarray(rec["dmap"], dtype="float32"))
+                except Exception as _e:
+                    print(f"[dmap] persist failed: {_e}")
+            a["record"] = {k: v for k, v in rec.items()
+                           if k not in ("preds", "dmap", "_cache")}
+            render_analysis(id, idx)
+    else:
+        # No re-analyze: show the plain original as this version's overlays,
+        # so the reverted image is the original (not the stale upscaled result).
+        from PIL import Image as _Im
+        base = _Im.open(orig).convert("RGB")
+        _save_overlay(base, id, a["version"], "det")
+        _save_overlay(base, id, a["version"], "dens")
+    _regen_thumb(id, orig)
     save_manifest()
     return public(id)
 
@@ -578,6 +613,12 @@ def _commit_record(it, iid, rec, s):
     version = len(it["analyses"])
     src = dict(it.get("working_source") or {"kind": "original"})
     src.setdefault("dims", _img_dims(it["path"]))
+    if rec.get("dmap") is not None:
+        try:
+            import numpy as _np
+            _np.save(dmaps_dir() / f"{iid}_{version}.npy", _np.asarray(rec["dmap"], dtype="float32"))
+        except Exception as _e:
+            print(f"[dmap] persist failed: {_e}")
     it["analyses"].append({"version": version, "record": rec, "settings": s, "source": src})
     it["current"] = len(it["analyses"]) - 1
     it["preview"] = None
