@@ -149,7 +149,7 @@ def _get_esrgan():
     return _ESRGAN["model"]
 
 
-def upscale(src, dst, factor=2, method="lanczos", dry_run=False):
+def upscale(src, dst, factor=2, method="lanczos", dry_run=False, tile=512):
     """Uniform integer upscale. Aspect preserved -> normalized tags stay valid."""
     im = Image.open(src).convert("RGB")
     w, h = im.size
@@ -163,7 +163,7 @@ def upscale(src, dst, factor=2, method="lanczos", dry_run=False):
         import engine_esrgan as _E
         m = _get_esrgan()
         arr = _np.array(im)[:, :, ::-1].copy()          # RGB->BGR
-        out = _E.enhance(m["net"], arr, m["dev"])        # native x4, tiled
+        out = _E.enhance(m["net"], arr, m["dev"], tile=tile)  # native x4, tiled
         out_im = Image.fromarray(out[:, :, ::-1].copy()) # BGR->RGB
         if out_im.size != (nw, nh):                      # exact factor, aspect-exact
             out_im = out_im.resize((nw, nh), Image.LANCZOS)

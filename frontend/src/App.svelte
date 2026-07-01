@@ -113,7 +113,7 @@
         status = 'Session was reset - reloading gallery...'
         await resyncGallery(); return
       }
-      images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: (res.auto_method && res.auto_method === res.method && (i.local?.mode === "auto" || !i.local?.mode)) ? "auto" : (res.method || i.local?.mode), heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
+      images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: res.method || i.local?.mode, heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
       progress = { ...progress, done: progress.done + 1 }
     }
     current = null; analyzing = false; status = 'Done - ' + progress.total + ' analyzed'
@@ -129,7 +129,7 @@
       return
     }
     imgLoading = { ...imgLoading, [img.id]: true }
-    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: (res.auto_method && res.auto_method === res.method && (i.local?.mode === "auto" || !i.local?.mode)) ? "auto" : (res.method || i.local?.mode), heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
+    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: res.method || i.local?.mode, heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
     current = null; status = ''
   }
 
@@ -339,8 +339,9 @@
   async function doUpscale(img) {
     const f = img.local?.upscale_factor ?? 1.5
     const meth = img.local?.upscale_method ?? "lanczos"
+    const tile = img.local?.upscale_tile ?? 512
     imgLoading = { ...imgLoading, [img.id]: true }
-    const res = await api.upscale(img.id, f, meth)
+    const res = await api.upscale(img.id, f, meth, tile)
     imgLoading = { ...imgLoading, [img.id]: false }
     if (res && !res.error) { images = images.map(i => i.id === res.id ? { ...i, ...res } : i); if (lightbox && lightbox.id === res.id) { const ov = res.method === 'detection' ? res.overlay_det : res.method === 'density' ? res.overlay_dens : res.overlay; lightbox = { ...lightbox, ...res, overlay: (ov || res.original) + '?t=' + Date.now() } } status = 'Upscaled ' + img.name }
     else status = 'Upscale failed: ' + (res?.error || 'unknown')
@@ -823,7 +824,24 @@
                   <input type="range" min="1.1" max="4" step="0.1"
                          value={img.local.upscale_factor ?? 1.5}
                          oninput={(e) => { img.local.upscale_factor = parseFloat(e.target.value) }} /></label>
-                <small class="hint">Lanczos, local, no detail invented. Higher = sharper + slower. Tags stay aligned.</small>
+                <select class="method-sel" bind:value={img.local.upscale_method}>
+                  <option value="lanczos">Lanczos</option>
+                  <option value="bicubic">Bicubic</option>
+                  <option value="bilinear">Bilinear</option>
+                  <option value="esrgan">Real-ESRGAN (GPU)</option></select>
+                <details class="adjust-box" open={img.local?.up_adjust_open ?? false}
+                         ontoggle={(e) => { img.local = { ...(img.local || {}), up_adjust_open: e.target.open } }}>
+                  <summary>{(img.local.upscale_method ?? "lanczos") === "esrgan" ? "Real-ESRGAN options" : "Options"}</summary>
+                  {#if (img.local.upscale_method ?? "lanczos") === "esrgan"}
+                    <label class="field"><span>Tile - {img.local.upscale_tile ?? 512}px</span>
+                      <input type="range" min="128" max="1024" step="64"
+                             value={img.local.upscale_tile ?? 512}
+                             oninput={(e) => { img.local.upscale_tile = parseInt(e.target.value) }} /></label>
+                    <small class="hint">Smaller tile = less VRAM, slower. GAN restores real detail.</small>
+                  {:else}
+                    <small class="hint">Classical resample - factor is the only parameter.</small>
+                  {/if}
+                </details>
                 <button class="ghost wide" onclick={() => doUpscale(img)} disabled={imgLoading[img.id]}>
                   {imgLoading[img.id] ? 'Upscaling...' : 'Upscale image'}</button>
               {/if}
@@ -1080,6 +1098,7 @@
   .upscale-controls .slider-only input { width: 100%; }
   .method-sel { width: 100%; font-size: 13px; }
   .adjust-box { margin-top: 4px; position: relative; }
+
   .adjust-box summary { cursor: pointer; font-size: 11px; opacity: .7; letter-spacing: .04em; }
   .adjust-pop { position: absolute; top: 100%; left: 0; right: 0; z-index: 30; margin-top: 4px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px;

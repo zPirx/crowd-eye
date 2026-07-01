@@ -372,7 +372,7 @@ def _regen_thumb(iid, path):
 
 @app.post("/api/upscale")
 async def upscale_image(id: str = Form(...), factor: float = Form(1.5),
-                        method: str = Form("lanczos")):
+                        method: str = Form("lanczos"), tile: int = Form(512)):
     it = STATE["items"].get(id)
     if not it:
         return JSONResponse({"error": "unknown id"}, status_code=404)
@@ -387,7 +387,7 @@ async def upscale_image(id: str = Form(...), factor: float = Form(1.5),
         stem = stem[:-3]
     dst = up_dir / f"{id}_{stem}_x{factor}{src.suffix}"
     try:
-        info = engine.upscale(src, dst, factor=factor, method=method)
+        info = engine.upscale(src, dst, factor=factor, method=method, tile=tile)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     it["orig_path"] = orig
