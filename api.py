@@ -680,6 +680,29 @@ async def discard_preview(id: str = Form(...)):
     return public(id)
 
 
+@app.post("/api/delete_version")
+async def delete_version(id: str = Form(...), index: int = Form(...)):
+    it = STATE["items"].get(id)
+    if not it or not (0 <= index < len(it["analyses"])):
+        return JSONResponse({"error": "bad index"}, status_code=400)
+    if len(it["analyses"]) <= 1:
+        return JSONResponse({"error": "cannot delete the last version"}, status_code=400)
+    gone = it["analyses"].pop(index)
+    v = gone["version"]
+    for suffix in ("det", "dens"):
+        f = overlays_dir() / f"{id}_{v}_{suffix}.jpg"
+        if f.exists():
+            f.unlink()
+    npy = dmaps_dir() / f"{id}_{v}.npy"
+    if npy.exists():
+        npy.unlink()
+    it["current"] = min(it["current"], len(it["analyses"]) - 1)
+    it["preview"] = None
+    it["candidates"] = None
+    save_manifest()
+    return public(id)
+
+
 @app.post("/api/select_version")
 async def select_version(id: str = Form(...), index: int = Form(...)):
     it = STATE["items"].get(id)

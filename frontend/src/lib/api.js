@@ -61,6 +61,10 @@ export async function selectVersion(id, index) {
   const fd = new FormData(); fd.append('id', id); fd.append('index', index)
   return (await fetch('/api/select_version', { method: 'POST', body: fd })).json()
 }
+export async function deleteVersion(id, index) {
+  const fd = new FormData(); fd.append('id', id); fd.append('index', index)
+  return (await fetch('/api/delete_version', { method: 'POST', body: fd })).json()
+}
 export async function override(id, method) {
   const fd = new FormData(); fd.append('id', id); fd.append('method', method)
   return (await fetch('/api/override', { method: 'POST', body: fd })).json()

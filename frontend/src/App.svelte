@@ -453,6 +453,15 @@
     const m = images.find(it => it.id === lightbox.id)
     if (m) lightbox = { ...lightbox, ...m }
   }
+  async function deleteVersionLb() {
+    if (!lightbox || lightbox.total <= 1) return
+    const res = await api.deleteVersion(lightbox.id, lightbox.current - 1)
+    if (res && !res.error) {
+      images = images.map(i => i.id === res.id ? { ...i, ...res } : i)
+      lightbox = { ...lightbox, ...res, overlay: (res.overlay || lightbox.overlay) + "?t=" + Date.now() }
+      status = "Version removed"
+    } else if (res?.error) { status = res.error }
+  }
   async function gotoVersionLb(idx0) {
     if (!lightbox) return
     await gotoVersion(lightbox, idx0)
@@ -831,20 +840,29 @@
         </span>
         <span class="row">
           <button class="ghost" onclick={goFullscreen}>Fullscreen</button>
-          <button class="ghost" onclick={clearTags} disabled={!(lightbox.tags || []).length}>Clear tags</button>
           <button class="ghost" onclick={() => lightbox = null}>Close</button></span>
         </div>
         <div class="lightbox-bar tagbar">
-          <span class="count-bd">model: {lightbox.count ?? 0}{#if lightbox.manual_delta} · manual: {lightbox.manual_delta > 0 ? '+' : ''}{lightbox.manual_delta}{/if} · <b>total: {lightbox.total_count ?? lightbox.count ?? 0}</b></span>
+          <span class="count-bd">model: {lightbox.count ?? 0}<span class="manual-slot"> · manual: {(lightbox.manual_delta ?? 0) >= 0 ? '+' : ''}{lightbox.manual_delta ?? 0}</span> · <b>total: {lightbox.total_count ?? lightbox.count ?? 0}</b></span>
+          {#if lightbox.total > 1}
+            <span class="lb-history">
+              <span class="hist-label">History</span>
+              <button class="ghost sm" onclick={() => gotoVersionLb(lightbox.current - 2)} disabled={lightbox.current <= 1}>‹</button>
+              <span class="vlabel">v{lightbox.current}/{lightbox.total}</span>
+              <button class="ghost sm" onclick={() => gotoVersionLb(lightbox.current)} disabled={lightbox.current >= lightbox.total}>›</button>
+              <button class="ghost sm danger" onclick={deleteVersionLb} title="Remove this version">× Remove</button>
+            </span>
+          {/if}
           <span class="lb-prog" class:on={current === lightbox.id || imgLoading[lightbox.id]}>
             <span class="lb-prog-label">{imgLoading[lightbox.id] ? "Upscaling…" : "Analyzing…"}</span>
             <span class="lb-prog-bar"><span class="lb-prog-fill"></span></span></span>
           <span class="row">
-            {#if tagMode}
+            <span class="tagkind-slot" class:on={tagMode}>
               <button class:active={tagKind==='add'} onclick={() => tagKind='add'}>+ missed</button>
               <button class:active={tagKind==='sub'} onclick={() => tagKind='sub'}>− false</button>
-            {/if}
-            <button class:active={tagMode} onclick={() => tagMode = !tagMode}>{tagMode ? 'Tagging on' : 'Tag mode'}</button>
+            </span>
+            <button class:active={tagMode} onclick={() => tagMode = !tagMode}>Tag mode</button>
+            <button class="ghost" onclick={clearTags} disabled={!(lightbox.tags || []).length}>Clear tags</button>
             <span class="zoomctl">zoom <input type="range" min="1" max="5" step="0.05" bind:value={zoom} /> {Math.round(zoom*100)}%</span></span>
       </div>
       <div class="lb-toolbar">
@@ -878,13 +896,6 @@
 
         <div class="lb-panel">
           <h4>Analyze</h4>
-          {#if lightbox.total > 1}
-            <div class="lb-row versions">
-              <button class="ghost sm" onclick={() => gotoVersionLb(lightbox.current - 2)} disabled={lightbox.current <= 1}>‹</button>
-              <span class="vlabel">v{lightbox.current}/{lightbox.total}</span>
-              <button class="ghost sm" onclick={() => gotoVersionLb(lightbox.current)} disabled={lightbox.current >= lightbox.total}>›</button>
-            </div>
-          {/if}
           <div class="segmented mode sm">
             <button class:active={lightbox.local?.mode==="auto"} class:routed={lightbox.auto_method==="auto"} onclick={() => setModeLb("auto")}>Auto</button>
             <button class:active={lightbox.local?.mode==="detection"} class:routed={lightbox.auto_method==="detection"} onclick={() => setModeLb("detection")}>Det</button>
@@ -1034,10 +1045,10 @@
   .link-check { margin-top: 9px; }
   .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.9); display: flex; align-items: center; justify-content: center; z-index: 1000; padding: 20px; }
   .lightbox-inner { max-width: 96vw; max-height: 96vh; display: flex; flex-direction: column; gap: 10px; }
-  .lightbox-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; color: #fff; gap: 12px; }
-  .lightbox-bar > span:first-child { justify-self: start; min-width: 0; overflow: hidden; }
-  .lightbox-bar > .lb-nav { justify-self: center; }
-  .lightbox-bar > .row { justify-self: end; }
+  .lightbox-bar { display: flex; align-items: center; color: #fff; gap: 12px; flex-wrap: nowrap; }
+  .lightbox-bar > .count-bd { flex: 0 0 auto; }
+  .lightbox-bar > .lb-prog { flex: 0 0 auto; }
+  .lightbox-bar > .row { margin-left: auto; }
   .lb-dims { font-size: 12px; color: var(--muted); }
   .pill.up { background: #2a2017; border: 1px solid #5a3d28; color: var(--dens); }
   .upscale-row { display: flex; gap: 8px; margin-top: 6px; }
@@ -1084,7 +1095,15 @@
     display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; color: #fff; }
   .marker.add { background: var(--mint); } .marker.sub { background: var(--dens); }
   .tagbar { color: #fff; }
-  .count-bd { font-size: 13px; }
+  .count-bd { font-size: 13px; display: inline-block; min-width: 340px; white-space: nowrap; }
+  .manual-slot { display: inline-block; min-width: 88px; }
+  .lb-history {
+    display: inline-flex; align-items: center; gap: 6px;
+    margin-left: 16px; flex: 0 0 auto;
+  }
+  .lb-history .hist-label { font-size: 12px; color: var(--text-secondary, #9aa); margin-right: 2px; }
+  .lb-history .vlabel { font-size: 12px; min-width: 46px; text-align: center; }
+  .lb-history .danger { color: #e06a5a; }
   .lb-prog { display: inline-flex; align-items: center; gap: 8px; margin-left: 14px;
     min-width: 160px; opacity: 0; transition: opacity .2s; }
   .lb-prog.on { opacity: 1; }
@@ -1095,7 +1114,13 @@
   @keyframes sweep { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
   .tagbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
   .tagbar button { padding: 5px 10px; font-size: 12px; }
-  .tagbar .row { gap: 6px; flex-wrap: nowrap; align-items: center; }
+  .tagbar .row { gap: 6px; flex-wrap: nowrap !important; align-items: center; white-space: nowrap; }
+  .tagkind-slot button:nth-child(1) { color: var(--mint); border-color: var(--mint); }
+  .tagkind-slot button:nth-child(1).active { background: var(--mint); color: #fff; }
+  .tagkind-slot button:nth-child(2) { color: #e08a3a; border-color: #e08a3a; }
+  .tagkind-slot button:nth-child(2).active { background: #e08a3a; color: #fff; }
+  .tagkind-slot { display: inline-flex; gap: 6px; visibility: hidden; }
+  .tagkind-slot.on { visibility: visible; }
   .zoomctl { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
   .zoomctl input { width: 110px; accent-color: var(--accent); }
   @media (max-width: 760px) { main { grid-template-columns: 1fr; } .sidebar { position: static; } }
