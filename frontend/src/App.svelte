@@ -52,7 +52,7 @@
                       model: it.settings?.model ?? settings.model,
                       density_model: it.settings?.density_model ?? settings.density_model,
                       density_weights: it.settings?.density_weights ?? settings.density_weights,
-                      mode: it.settings?.mode ?? settings.mode ?? 'auto',
+                      mode: it.method || (it.settings?.mode ?? settings.mode ?? 'auto'),
                       sweep: { ...DEFAULT_SWEEP, ...(it.settings?.sweep || {}) } } }
   }
 
