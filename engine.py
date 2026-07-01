@@ -104,9 +104,9 @@ def detect(path, model_path, conf, imgsz, slice_px, overlap, device):
 
 DENSITY_MATRIX = {
     "DM-Count": ["QNRF", "SHA", "SHB"],
-    "CSRNet": ["SHA", "SHB", "QNRF"],
-    "Bay": ["SHA", "SHB", "QNRF"],
-    "SFANet": ["SHA", "SHB"],
+    "CSRNet": ["SHA", "SHB"],
+    "Bay": ["QNRF", "SHA", "SHB"],
+    "SFANet": ["SHB"],
 }
 
 

@@ -5,7 +5,7 @@
   let settings = $state({
     model: 'yolo11x.pt', conf: 0.1, imgsz: 1280, slice: 768, overlap: 0.2,
     mode: 'auto', density_model: 'DM-Count', density_weights: 'QNRF', full_res: true, threshold: 0.35, use_gpu: true,
-    ratio: 5.0, heat_vmax: 0.3, output_dir: '', auto_load: true, make_preview: false,
+    ratio: 5.0, heat_vmax: 0.3, output_dir: '', auto_load: true, make_preview: false, auto_analyze_on_upscale: true,
   })
   const YOLO_SIZES = [
     { label: "Nano", v: "yolo11n.pt" }, { label: "Small", v: "yolo11s.pt" },
@@ -113,7 +113,7 @@
         status = 'Session was reset - reloading gallery...'
         await resyncGallery(); return
       }
-      images = images.map(i => i.id === img.id ? { ...i, ...res, local: { ...i.local, mode: res.method || i.local?.mode } } : i)
+      images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: res.method || i.local?.mode, heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
       progress = { ...progress, done: progress.done + 1 }
     }
     current = null; analyzing = false; status = 'Done - ' + progress.total + ' analyzed'
@@ -129,7 +129,7 @@
       return
     }
     imgLoading = { ...imgLoading, [img.id]: true }
-    images = images.map(i => i.id === img.id ? { ...i, ...res, local: { ...i.local, mode: res.method || i.local?.mode } } : i)
+    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: res.method || i.local?.mode, heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
     current = null; status = ''
   }
 
@@ -258,7 +258,8 @@
   async function gotoVersion(img, idx0) {
     if (idx0 < 0 || idx0 >= img.total) return
     const res = await api.selectVersion(img.id, idx0)
-    images = images.map(i => i.id === img.id ? { ...i, ...res } : i)
+    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res } : i)
+    if (lightbox && lightbox.id === img.id) lightbox = { ...lightbox, error: null, ...res, overlay: (res.overlay || lightbox.overlay) + "?t=" + Date.now() }
   }
   function setMethodLocal(id, method) {
     // instant: just swap which cached overlay we show, then tell backend
@@ -337,7 +338,7 @@
     imgLoading = { ...imgLoading, [img.id]: true }
     const res = await api.upscale(img.id, f, meth)
     imgLoading = { ...imgLoading, [img.id]: false }
-    if (res && !res.error) { images = images.map(i => i.id === res.id ? { ...i, ...res } : i); if (lightbox && lightbox.id === res.id) lightbox = { ...lightbox, ...res, overlay: res.original + '?t=' + Date.now() }; status = 'Upscaled ' + img.name }
+    if (res && !res.error) { images = images.map(i => i.id === res.id ? { ...i, ...res } : i); if (lightbox && lightbox.id === res.id) { const ov = res.method === 'detection' ? res.overlay_det : res.method === 'density' ? res.overlay_dens : res.overlay; lightbox = { ...lightbox, ...res, overlay: (ov || res.original) + '?t=' + Date.now() } } status = 'Upscaled ' + img.name }
     else status = 'Upscale failed: ' + (res?.error || 'unknown')
   }
   async function doRevertUpscale(img) {
@@ -532,6 +533,7 @@
           <button class:active={settings.mode==='density'} onclick={() => settings.mode='density'}>Heatmap</button>
         </div></label>
       <label class="checkrow"><input type="checkbox" bind:checked={settings.make_preview} /> Preview before saving</label>
+      <label class="checkrow"><input type="checkbox" bind:checked={settings.auto_analyze_on_upscale} /> Auto-analyze after upscale</label>
       <details><summary>Detection</summary>
         <label class="field"><span>YOLO model</span>
           <select bind:value={settings.model}>
@@ -556,7 +558,7 @@
             {#each (dmatrix[settings.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
         <label class="checkrow"><input type="checkbox" bind:checked={settings.full_res} /> Full-resolution</label>
         <label class="field"><span>Heatmap scale (vmax) - {settings.heat_vmax}</span>
-          <input type="range" min="0.05" max="1.0" step="0.05" bind:value={settings.heat_vmax} />
+          <input type="range" min="0.01" max="1.0" step="0.01" bind:value={settings.heat_vmax} />
           <small class="hint">Lower = more intense (red sooner) &middot; Higher = cooler (needs denser crowd for red)</small></label>
       </details>
       <details><summary>Routing and device</summary>
@@ -692,7 +694,7 @@
             {/if}
             <details class="tune">
               <summary>Adjust ({img.local.mode || 'auto'})</summary>
-              {#if img.local.mode === 'detection' || img.local.mode === 'auto'}
+              {#if (img.local.mode || 'auto') === 'detection' || (img.local.mode || 'auto') === 'auto'}
                 <label class="field"><span>Confidence - {img.local.conf}</span>
                   <input type="range" min="0.01" max="0.9" step="0.01" bind:value={img.local.conf} /></label>
                 <button class="ghost wide auto-tune" onclick={() => optimizeOne(img)}
@@ -737,7 +739,7 @@
                 <label class="field"><span>Tile size - {img.local.slice}</span>
                   <input type="range" min="256" max="1280" step="64" bind:value={img.local.slice} /></label>
               {/if}
-              {#if img.local.mode === 'density' || img.local.mode === 'auto'}
+              {#if (img.local.mode || 'auto') === 'density' || (img.local.mode || 'auto') === 'auto'}
                 <label class="field"><span>Density model</span>
                   <select bind:value={img.local.density_model}
                     onchange={() => { const v = dmatrix[img.local.density_model] || []; if (!v.includes(img.local.density_weights)) img.local.density_weights = v[0] }}>
@@ -746,7 +748,7 @@
                   <select bind:value={img.local.density_weights}>
                     {#each (dmatrix[img.local.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
                 <label class="field inline"><span>Scale {img.local.heat_vmax}</span>
-                  <input type="range" min="0.05" max="1.0" step="0.05" bind:value={img.local.heat_vmax}
+                  <input type="range" min="0.01" max="1.0" step="0.01" bind:value={img.local.heat_vmax}
                          onchange={() => rerenderHeat(img)} /></label>
                 <label class="field inline"><span>Gamma {(img.local.heat_gamma ?? 0.6).toFixed(2)}</span>
                   <input type="range" min="0.2" max="2.0" step="0.05" value={img.local.heat_gamma ?? 0.6}
@@ -784,7 +786,7 @@
               {#if img.upscaled}
                 <small class="hint">Upscaled ×{img.upscaled.factor} to {img.upscaled.dims[0]}×{img.upscaled.dims[1]} px. Re-analyze to use the new detail.</small>
                 <div class="upscale-row">
-                  <button class="ghost" onclick={() => doRevertUpscale(img)}>Revert</button>
+                  <button class="ghost" onclick={() => doRevertUpscale(img)} disabled={img.source?.kind !== "upscaled" && !img.upscaled}>Revert</button>
                 </div>
               {:else}
                 <label class="field"><span>Factor - ×{(img.local.upscale_factor ?? 1.5).toFixed(1)}</span>
@@ -845,7 +847,7 @@
           <h4>Upscale {lightbox.upscaled ? "" : "· ×" + (lightbox.local?.upscale_factor ?? 1.5).toFixed(1)}</h4>
           {#if lightbox.upscaled}
             <div class="lb-row"><span class="vlabel">×{lightbox.upscaled.factor} done</span></div>
-            <button class="ghost sm wide" onclick={() => doRevertUpscale(lightbox)}>Revert</button>
+            <button class="ghost sm wide" onclick={() => doRevertUpscale(lightbox)} disabled={lightbox.source?.kind !== "upscaled" && !lightbox.upscaled}>Revert</button>
           {:else}
             <div class="upscale-controls">
               <label class="field slider-only">
@@ -916,7 +918,7 @@
             {/if}
           {:else}
             <label class="field inline"><span>Scale {lightbox.local.heat_vmax}</span>
-              <input type="range" min="0.05" max="1.0" step="0.05" bind:value={lightbox.local.heat_vmax}
+              <input type="range" min="0.01" max="1.0" step="0.01" bind:value={lightbox.local.heat_vmax}
                      onchange={() => rerenderHeat(lightbox)} /></label>
             <label class="field inline"><span>Gamma {(lightbox.local.heat_gamma ?? 0.6).toFixed(2)}</span>
               <input type="range" min="0.2" max="2.0" step="0.05" value={lightbox.local.heat_gamma ?? 0.6}

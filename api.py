@@ -3,6 +3,7 @@
 
 import csv
 import json
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -59,7 +60,7 @@ DEFAULTS = {
     "model": "yolo11x.pt", "conf": 0.1, "imgsz": 1280,
     "slice": 768, "overlap": 0.2, "mode": "auto", "density_model": "DM-Count", "density_weights": "QNRF",
     "full_res": True, "threshold": 0.35, "use_gpu": True,
-    "ratio": 5.0, "heat_vmax": 0.3,
+    "ratio": 5.0, "heat_vmax": 0.3, "auto_analyze_on_upscale": True,
     "output_dir": str(BASE_DIR / "output"), "auto_load": True,
 }
 SKIP_DIRS = {"venv", "node_modules", "__pycache__", "runs", "_archive",
@@ -88,8 +89,10 @@ def save_manifest():
         data["items"][iid] = {
             "id": it["id"], "path": it["path"], "name": it["name"],
             "current": it["current"], "tags": it.get("tags", []),
+            "orig_path": it.get("orig_path"), "upscaled": it.get("upscaled"),
+            "working_source": it.get("working_source"),
             "analyses": [{"version": a["version"], "settings": a["settings"],
-                          "record": _slim(a["record"])} for a in it["analyses"]],
+                          "record": _slim(a["record"]), "source": a.get("source")} for a in it["analyses"]],
         }
     try:
         manifest_path().write_text(json.dumps(data, indent=2, default=str))
@@ -196,6 +199,7 @@ def _result_fields(iid, rec, version, token=None):
         "overlay_det": _overlay_url(iid, version, "det") + q,
         "overlay_dens": _overlay_url(iid, version, "dens") + q,
         "overlay": _overlay_url(iid, version, suffix) + q,
+        "heat_vmax": rec.get("heat_vmax"), "heat_gamma": rec.get("heat_gamma"),
     }
 
 
@@ -243,6 +247,7 @@ def public(iid):
     elif it["analyses"]:
         a = it["analyses"][it["current"]]
         rec, version, sett = a["record"], a["version"], a["settings"]
+        base["source"] = a.get("source") or {"kind": "original"}
     else:
         base["settings"] = _slim_settings(DEFAULTS)
         base["has_result"] = False
@@ -364,7 +369,7 @@ async def upscale_image(id: str = Form(...), factor: float = Form(1.5),
     it = STATE["items"].get(id)
     if not it:
         return JSONResponse({"error": "unknown id"}, status_code=404)
-    orig = it.get("orig_path", it["path"])
+    orig = it.get("orig_path") or it["path"]
     src = Path(orig)
     # upscaled files go into .crowddata/upscaled/, NEVER the source folder.
     up_dir = data_dir() / "upscaled"
@@ -381,8 +386,24 @@ async def upscale_image(id: str = Form(...), factor: float = Form(1.5),
     it["orig_path"] = orig
     it["path"] = str(dst)
     it["upscaled"] = {"factor": factor, "method": method, "dims": info["new"]}
+    it["working_source"] = {"kind": "upscaled", "factor": factor, "method": method}
     _regen_thumb(id, orig)
     save_manifest()
+    # Re-upscale of an already-analyzed image auto-analyzes into a NEW version
+    # (toggle-gated). Un-analyzed upscale just sets the working source.
+    if get_settings().get("auto_analyze_on_upscale", True):
+        prev = it["analyses"][it["current"]]["settings"] if it["analyses"] else {}
+        s = {**get_settings(), **prev}
+        # density is per-area: upscaling by f spreads mass over f^2 pixels ->
+        # scale vmax by 1/f^2 so the heatmap stays visually consistent.
+        base_vmax = s.get("heat_vmax") or 0.3
+        s["heat_vmax"] = round(base_vmax / (factor * factor), 5)
+        try:
+            rec = engine.analyze(it["path"], s)
+        except Exception as e:
+            rec = {"file": it["name"], "method": "error", "error": str(e)}
+        _commit_record(it, id, rec, s)
+        save_manifest()
     return public(id)
 
 
@@ -391,11 +412,11 @@ async def revert_upscale(id: str = Form(...)):
     it = STATE["items"].get(id)
     if not it or not it.get("upscaled"):
         return JSONResponse({"error": "not upscaled"}, status_code=400)
-    up = Path(it["path"])
-    if up.exists() and it.get("orig_path") and up != Path(it["orig_path"]):
-        up.unlink()
-    it["path"] = it.get("orig_path", it["path"])
+    # Revert ONLY resets the working source to the true original.
+    # History + version-keyed upscaled files are UNTOUCHED (no unlink -> no orphan bug).
+    it["path"] = it.get("orig_path") or it["path"]
     it.pop("upscaled", None)
+    it["working_source"] = {"kind": "original"}
     _regen_thumb(id, it["path"])
     save_manifest()
     return public(id)
@@ -538,9 +559,15 @@ async def optimize_density(id: str = Form(...), settings: str = Form(...)):
 
 
 def _commit_record(it, iid, rec, s):
-    """Append a record to history as a new version and render its overlays."""
+    """Append a record to history as a new version and render its overlays.
+    An error record is NOT committed to history - it surfaces as a transient
+    preview only, so a retry replaces it instead of stacking error versions."""
+    if rec.get("method") == "error":
+        it["preview"] = {"record": rec, "settings": s, "token": _tok()}
+        return
     version = len(it["analyses"])
-    it["analyses"].append({"version": version, "record": rec, "settings": s})
+    src = it.get("working_source") or {"kind": "original"}
+    it["analyses"].append({"version": version, "record": rec, "settings": s, "source": src})
     it["current"] = len(it["analyses"]) - 1
     it["preview"] = None
     it["candidates"] = None
@@ -590,8 +617,9 @@ async def commit_preview(id: str = Form(...)):
         except Exception as _e:
             print(f"[dmap] persist failed: {_e}")
     slim = {k: v for k, v in rec.items() if k not in ("preds", "dmap", "_cache")}
+    src = it.get("working_source") or {"kind": "original"}
     it["analyses"].append({"version": version, "record": slim,
-                           "settings": it["preview"]["settings"]})
+                           "settings": it["preview"]["settings"], "source": src})
     it["current"] = len(it["analyses"]) - 1
     it["preview"] = None; it["candidates"] = None
     od = STATE.get("output_dir")
