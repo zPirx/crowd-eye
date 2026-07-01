@@ -27,7 +27,12 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
   progress, see the median consensus and the full spread, pick any from the chart
 - Preview-then-keep: analyses and graph picks show as an unsaved preview; an
   "Add to history" button commits the one you want, so exploring stays clean
+- Image upscaling before analysis: classical (Lanczos/bicubic/bilinear) or
+  Real-ESRGAN (local GAN, GPU) to restore detail so the detector sees more;
+  per-version, revert-able, cumulative from the true original
 - Version history per image (compare runs)
+- Adjustable control sizes (pills, buttons, dropdowns, sliders) with a live
+  preview; UI layout state (panel folds, zoom, open image) persists across reloads
 - Link images of one location -> average / min / max counts
 - Click-to-enlarge lightbox, original/result toggle
 - CSV / JSON export; results persist across restarts (disk-backed)
@@ -187,7 +192,8 @@ examples/         sample crowd images (shown in the folder picker)
 assets/           README images
 models/           downloaded weights (yolo/, density/) - not in git
 .crowddata/       runtime cache + results - not in git
-settings.json     saved UI settings - not in git
+settings.json     saved analysis settings - not in git
+ui_state.json     saved UI view-state (sizes, folds, zoom) - not in git
 ```
 
 ## License
