@@ -113,7 +113,7 @@
         status = 'Session was reset - reloading gallery...'
         await resyncGallery(); return
       }
-      images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: res.method || i.local?.mode, heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
+      images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: (res.auto_method && res.auto_method === res.method && (i.local?.mode === "auto" || !i.local?.mode)) ? "auto" : (res.method || i.local?.mode), heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
       progress = { ...progress, done: progress.done + 1 }
     }
     current = null; analyzing = false; status = 'Done - ' + progress.total + ' analyzed'
@@ -129,7 +129,7 @@
       return
     }
     imgLoading = { ...imgLoading, [img.id]: true }
-    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: res.method || i.local?.mode, heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
+    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: (res.auto_method && res.auto_method === res.method && (i.local?.mode === "auto" || !i.local?.mode)) ? "auto" : (res.method || i.local?.mode), heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
     current = null; status = ''
   }
 
@@ -259,7 +259,11 @@
     if (idx0 < 0 || idx0 >= img.total) return
     const res = await api.selectVersion(img.id, idx0)
     images = images.map(i => i.id === img.id ? { ...i, error: null, ...res } : i)
-    if (lightbox && lightbox.id === img.id) lightbox = { ...lightbox, error: null, ...res, overlay: (res.overlay || lightbox.overlay) + "?t=" + Date.now() }
+    if (lightbox && lightbox.id === img.id) lightbox = { ...lightbox, error: null, ...res, overlay: (res.overlay || lightbox.overlay) + "?t=" + Date.now(), local: { ...lightbox.local, mode: (res.auto_method && res.auto_method === res.method && (lightbox.local?.mode === "auto" || !lightbox.local?.mode)) ? "auto" : (res.method || lightbox.local?.mode), heat_vmax: res.heat_vmax ?? lightbox.local?.heat_vmax, heat_gamma: res.heat_gamma ?? lightbox.local?.heat_gamma } }
+  }
+  function setTileMode(id, mode) {
+    images = images.map(i => i.id === id ? { ...i, local: { ...i.local, mode } } : i)
+    if (lightbox && lightbox.id === id) lightbox = { ...lightbox, local: { ...lightbox.local, mode } }
   }
   function setMethodLocal(id, method) {
     // instant: just swap which cached overlay we show, then tell backend
@@ -267,7 +271,7 @@
       if (i.id !== id) return i
       const overlay = method === 'detection' ? i.overlay_det : i.overlay_dens
       const count = method === 'detection' ? i.det_count : i.density_count
-      return { ...i, method, overlay, count }
+      return { ...i, method, overlay, count, local: { ...i.local } }
     })
     api.override(id, method)
     if (lightbox && lightbox.id === id) {
@@ -398,10 +402,11 @@
   }
   function setMethodLb(method) {
     if (!lightbox) return
+    const keepMode = lightbox.local?.mode
     setMethodLocal(lightbox.id, method)
     const overlay = method === 'detection' ? lightbox.overlay_det : lightbox.overlay_dens
     const count = method === 'detection' ? lightbox.det_count : lightbox.density_count
-    lightbox = { ...lightbox, method, overlay, count }
+    lightbox = { ...lightbox, method, overlay, count, local: { ...lightbox.local, mode: keepMode } }
   }
   function tabForMode(lb) {
     const m = lb.local?.mode || "auto"
@@ -676,11 +681,11 @@
             {/if}
             <div class="segmented mode sm tile-mode">
               <button class:active={img.local.mode==='auto'}
-                onclick={() => { img.local.mode='auto'; const am=img.auto_method; if (am==='detection' && img.det_count!=null) setMethodLocal(img.id,'detection'); else if (am==='density' && img.density_count!=null) setMethodLocal(img.id,'density') }}>Auto</button>
-              <button class:active={img.local.mode==='detection'}
-                onclick={() => { img.local.mode='detection'; if (img.det_count != null) setMethodLocal(img.id,'detection') }}>Detection</button>
-              <button class:active={img.local.mode==='density'}
-                onclick={() => { img.local.mode='density'; if (img.density_count != null) setMethodLocal(img.id,'density') }}>Heatmap</button>
+                onclick={() => { setTileMode(img.id,'auto'); const am=img.auto_method; if (am==='detection' && img.det_count!=null) setMethodLocal(img.id,'detection'); else if (am==='density' && img.density_count!=null) setMethodLocal(img.id,'density') }}>Auto</button>
+              <button class:active={img.local.mode==='detection'} class:routed={img.auto_method==='detection'}
+                onclick={() => { setTileMode(img.id,'detection'); if (img.det_count != null) setMethodLocal(img.id,'detection') }}>Detection</button>
+              <button class:active={img.local.mode==='density'} class:routed={img.auto_method==='density'}
+                onclick={() => { setTileMode(img.id,'density'); if (img.density_count != null) setMethodLocal(img.id,'density') }}>Heatmap</button>
             </div>
             <button class="primary wide analyze-btn" onclick={() => reanalyzeOne(img)}
                     disabled={current === img.id}>
@@ -881,9 +886,9 @@
             </div>
           {/if}
           <div class="segmented mode sm">
-            <button class:active={(lightbox.local?.mode||"auto")==="auto"} onclick={() => setModeLb("auto")}>Auto</button>
-            <button class:active={lightbox.local?.mode==="detection"} onclick={() => setModeLb("detection")}>Det</button>
-            <button class:active={lightbox.local?.mode==="density"} onclick={() => setModeLb("density")}>Heat</button>
+            <button class:active={lightbox.local?.mode==="auto"} class:routed={lightbox.auto_method==="auto"} onclick={() => setModeLb("auto")}>Auto</button>
+            <button class:active={lightbox.local?.mode==="detection"} class:routed={lightbox.auto_method==="detection"} onclick={() => setModeLb("detection")}>Det</button>
+            <button class:active={lightbox.local?.mode==="density"} class:routed={lightbox.auto_method==="density"} onclick={() => setModeLb("density")}>Heat</button>
           </div>
           <button class="primary sm wide" onclick={reanalyzeLb} disabled={current === lightbox.id}>
             {current === lightbox.id ? "Analyzing..." : "Analyze"}</button>
@@ -1011,6 +1016,12 @@
   .segmented.mode.sm button:nth-child(1).active { background: var(--mint); color: #fff; border-color: var(--mint); }
   .segmented.mode.sm button:nth-child(2).active { background: var(--det); color: #fff; border-color: var(--det); }
   .segmented.mode.sm button:nth-child(3).active { background: var(--dens); color: #fff; border-color: var(--dens); }
+  .segmented.mode button.routed { position: relative; }
+  .segmented.mode button.routed::after {
+    content: ""; position: absolute; bottom: 1px; left: 50%;
+    transform: translateX(-50%); width: 32%; height: 1px;
+    background: #e0b83a; border-radius: 1px;
+  }
   .segmented.mode.sm button:not(.active):nth-child(1) { color: var(--mint); }
   .segmented.mode.sm button:not(.active):nth-child(2) { color: var(--det); }
   .segmented.mode.sm button:not(.active):nth-child(3) { color: var(--dens); }
