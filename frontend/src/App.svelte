@@ -21,11 +21,15 @@
   let current = $state(null)
   let imgLoading = $state({})
   let uiPill = $state(11.5), uiBtn = $state(13), uiSel = $state(13)
+  let uiSbtn = $state(12), uiMode = $state(12.5), uiKnob = $state(13)
   $effect(() => {
     const r = document.documentElement.style
     r.setProperty("--pill-size", uiPill + "px")
     r.setProperty("--btn-size", uiBtn + "px")
     r.setProperty("--sel-size", uiSel + "px")
+    r.setProperty("--sbtn-size", uiSbtn + "px")
+    r.setProperty("--mode-size", uiMode + "px")
+    r.setProperty("--knob-size", uiKnob + "px")
   })
   let progress = $state({ done: 0, total: 0 })
   let status = $state('')
@@ -608,6 +612,12 @@
           <input type="range" min="9" max="20" step="0.5" bind:value={uiBtn} /></label>
         <label class="field"><span>Dropdown size - {uiSel}px</span>
           <input type="range" min="9" max="20" step="0.5" bind:value={uiSel} /></label>
+        <label class="field"><span>Small button size - {uiSbtn}px</span>
+          <input type="range" min="8" max="18" step="0.5" bind:value={uiSbtn} /></label>
+        <label class="field"><span>Mode selector size - {uiMode}px</span>
+          <input type="range" min="9" max="18" step="0.5" bind:value={uiMode} /></label>
+        <label class="field"><span>Slider knob size - {uiKnob}px</span>
+          <input type="range" min="8" max="22" step="1" bind:value={uiKnob} /></label>
         <div class="ui-preview">
           <span class="preview-label">Preview</span>
           <div class="preview-row">
@@ -615,6 +625,9 @@
             <select><option>Dropdown</option></select>
           </div>
           <button class="primary">Big button</button>
+          <div class="segmented mode sm" style="width:100%">
+            <button class="active">Auto</button><button>Det</button><button>Heat</button></div>
+          <input type="range" min="0" max="10" value="5" style="width:100%" />
         </div>
       </details>
       <details><summary>Output</summary>
@@ -1037,6 +1050,9 @@
                   </small>
                 </div>
               {/if}
+              {#if lightbox.has_preview}
+                <button class="primary commit wide" onclick={() => commitToHistory(lightbox)}>✓ Add to history</button>
+              {/if}
             </details>
           {/if}
         </div>
@@ -1137,13 +1153,13 @@
   .tile-body { padding: 12px; }
   .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
   .fname { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-  .pill { font-size: var(--pill-size, 11.5px); padding: calc(var(--pill-size,11.5px)*0.26) calc(var(--pill-size,11.5px)*0.87); border-radius: 99px; background: transparent; border: 1px solid currentColor; white-space: nowrap; flex-shrink: 0; }
+  .pill { font-size: calc(9px + var(--pill-size,11.5px)*0.24); padding: calc(var(--pill-size,11.5px)*0.26) calc(var(--pill-size,11.5px)*0.87); border-radius: 99px; background: transparent; border: 1px solid currentColor; white-space: nowrap; flex-shrink: 0; }
   .pill.det { color: var(--det); } .pill.dens { color: var(--dens); }
   .pill.idle { color: #8792a3; } .pill.err { color: #e05a4a; }
   .small { font-size: 12px; margin: 7px 0; } .muted { color: var(--muted); }
   .vbtn { padding: 1px 8px; background: transparent; border: 1px solid #fff5; color: #fff; }
   .segmented { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; margin-top: 4px; }
-  .segmented button { flex: 1; border: none; border-radius: 0; background: var(--panel-2); padding: 7px 0; font-size: 12.5px; color: var(--muted); }
+  .segmented button { flex: 1; border: none; border-radius: 0; background: var(--panel-2); padding: calc(var(--mode-size,12.5px)*0.56) 0; font-size: calc(9px + var(--mode-size,12.5px)*0.28); color: var(--muted); }
   .segmented button:hover { background: #283346; }
   .segmented.mode button.active { background: var(--accent); color: #fff; }
   .segmented.mode.sm button:nth-child(1).active { background: var(--mint); color: #fff; border-color: var(--mint); }
@@ -1253,7 +1269,7 @@
     border-radius: 99px; animation: sweep 1.1s ease-in-out infinite; }
   @keyframes sweep { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
   .tagbar button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .tagbar button { padding: 5px 10px; font-size: 12px; }
+  .tagbar button { padding: calc(var(--sbtn-size,12px)*0.42) 10px; font-size: calc(9px + var(--sbtn-size,12px)*0.25); }
   .tagbar .row { gap: 6px; flex-wrap: nowrap !important; align-items: center; white-space: nowrap; }
   .tagkind-slot button:nth-child(1) { color: var(--mint); border-color: var(--mint); }
   .tagkind-slot button:nth-child(1).active { background: var(--mint); color: #fff; }
@@ -1291,14 +1307,14 @@
     font-size: 10px; padding: 2px 8px; border-radius: 99px; letter-spacing: .02em; }
   .preview-actions { display: flex; gap: 6px; margin-top: 6px; }
   .preview-actions .commit { flex: 1; }
-  .preview-actions button { padding: 8px 10px; font-size: 12.5px; }
+  .preview-actions button { padding: calc(var(--btn-size,13px)*0.54) 10px; font-size: calc(10px + var(--btn-size,13px)*0.28); }
   .del-analysis { margin-top: 6px; font-size: 12px; color: var(--muted); }
   .del-analysis:hover { color: #e0a073; border-color: #5a3d28; }
   button.ghost:disabled { opacity: .4; cursor: default; }
   button.ghost:disabled:hover { background: transparent; border-color: var(--line); color: var(--muted); }
   .segmented.disabled { opacity: .45; }
   .segmented button:disabled { cursor: default; }
-  .segmented.sm button { padding: 5px 0; font-size: 11.5px; }
+  .segmented.sm button { padding: calc(var(--sbtn-size,12px)*0.42) 0; font-size: calc(9px + var(--sbtn-size,12px)*0.25); }
   .dl-prog { margin-top: 8px; }
   .dl-prog .bar { height: 6px; background: var(--line); border-radius: 99px; overflow: hidden; }
   .dl-prog .fill { height: 100%; background: var(--accent); transition: width .3s; }

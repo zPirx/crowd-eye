@@ -1,6 +1,7 @@
 :root {
   --ctl-pad: 6px;
   --pill-size: 11.5px; --btn-size: 13px; --sel-size: 13px;
+  --sbtn-size: 12px; --mode-size: 12.5px; --knob-size: 13px;
   --bg: #0f141c; --panel: #19212e; --panel-2: #212b3a;
   --line: #2b3647; --ink: #e7ebf2; --muted: #8b97ab;
   --accent: #5c7da3; --accent-hover: #6d8fb6;
@@ -16,7 +17,7 @@ h1,h2,h3,h4 { font-weight: 600; }
 h3 { font-size: 14px; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
 
 button {
-  font: inherit; font-size: var(--btn-size); cursor: pointer;
+  font: inherit; font-size: calc(10px + var(--btn-size) * 0.28); cursor: pointer;
   border: 1px solid var(--line); background: var(--panel-2); color: var(--ink);
   padding: calc(var(--btn-size) * 0.54) calc(var(--btn-size) * 0.92); border-radius: 9px; transition: .15s; line-height: 1;
 }
@@ -28,7 +29,7 @@ button.ghost { background: transparent; }
 button.ghost:hover { background: var(--panel-2); }
 
 input[type=text], select {
-  font: inherit; font-size: var(--sel-size); width: 100%; padding: calc(var(--sel-size) * 0.46) 10px; border: 1px solid var(--line);
+  font: inherit; font-size: calc(10px + var(--sel-size) * 0.28); width: 100%; padding: calc(var(--sel-size) * 0.46) 10px; border: 1px solid var(--line);
   border-radius: 9px; background: var(--panel); color: var(--ink);
 }
 input[type=range] {
@@ -36,18 +37,18 @@ input[type=range] {
   -webkit-appearance: none; appearance: none; background: transparent;
 }
 input[type=range]::-webkit-slider-runnable-track {
-  height: 3px; border-radius: 3px; background: var(--line);
+  height: calc(var(--knob-size,13px)*0.23); border-radius: 3px; background: var(--line);
 }
 input[type=range]::-moz-range-track {
-  height: 3px; border-radius: 3px; background: var(--line);
+  height: calc(var(--knob-size,13px)*0.23); border-radius: 3px; background: var(--line);
 }
 input[type=range]::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
-  width: 13px; height: 13px; margin-top: -5px;
+  width: var(--knob-size,13px); height: var(--knob-size,13px); margin-top: calc(var(--knob-size,13px)*-0.38);
   border-radius: 50%; background: var(--accent); border: none;
 }
 input[type=range]::-moz-range-thumb {
-  width: 13px; height: 13px; border: none;
+  width: var(--knob-size,13px); height: var(--knob-size,13px); border: none;
   border-radius: 50%; background: var(--accent);
 }
 input[type=checkbox] { accent-color: var(--accent); }
