@@ -19,6 +19,13 @@ export async function clearTags(id) {
   const fd = new FormData(); fd.append('id', id)
   return (await fetch('/api/clear_tags', { method: 'POST', body: fd })).json()
 }
+export async function getUiState() {
+  return (await fetch('/api/ui_state')).json()
+}
+export async function saveUiState(ui) {
+  const fd = new FormData(); fd.append('ui', JSON.stringify(ui))
+  return (await fetch('/api/ui_state', { method: 'POST', body: fd })).json()
+}
 export async function upscale(id, factor, method = 'lanczos', tile = 512) {
   const fd = new FormData(); fd.append('id', id); fd.append('factor', factor); fd.append('method', method); fd.append('tile', tile)
   return (await fetch('/api/upscale', { method: 'POST', body: fd })).json()

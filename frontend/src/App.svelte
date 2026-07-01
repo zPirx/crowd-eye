@@ -20,6 +20,12 @@
   let analyzing = $state(false)
   let current = $state(null)
   let imgLoading = $state({})
+  let _uiReady = $state(false)
+  let _fold = $state({})
+  function persistUI() {
+    api.saveUiState({ uiPill, uiBtn, uiSel, uiSbtn, uiMode, uiKnob, zoom, lbId: lightbox?.id ?? null, fold: { ..._fold } })
+  }
+  function foldSave(k, open) { _fold = { ..._fold, [k]: open }; if (_uiReady) persistUI() }
   let uiPill = $state(11.5), uiBtn = $state(13), uiSel = $state(13)
   let uiSbtn = $state(12), uiMode = $state(12.5), uiKnob = $state(13)
   $effect(() => {
@@ -30,10 +36,13 @@
     r.setProperty("--sbtn-size", uiSbtn + "px")
     r.setProperty("--mode-size", uiMode + "px")
     r.setProperty("--knob-size", uiKnob + "px")
+    zoom; lightbox
+    if (_uiReady) persistUI()
   })
   let progress = $state({ done: 0, total: 0 })
   let status = $state('')
   let lightbox = $state(null)
+  let _pendingLb = null
   let tagMode = $state(false)
   let tagKind = $state('add')
   let zoom = $state(1)
@@ -55,7 +64,9 @@
   function label(m) { return m === 'detection' ? 'Detection' : 'Heatmap' }
 
   function fromPublic(it) {
-    return { ...it, linked: false, showOriginal: false,
+    const _curve = it.sweep || null
+    const _dense = it.density_sweep ? { combos: it.density_sweep.combos || [], running: false } : null
+    return { ...it, linked: false, showOriginal: false, _curve, _dense,
              local: { conf: it.settings?.conf ?? settings.conf,
                       imgsz: it.settings?.imgsz ?? settings.imgsz,
                       slice: it.settings?.slice ?? settings.slice,
@@ -69,12 +80,26 @@
 
   onMount(async () => {
     try { settings = { ...settings, ...(await api.getSettings()) } } catch {}
+    try {
+      const u = await api.getUiState()
+      if (u.uiPill != null) uiPill = u.uiPill
+      if (u.uiBtn != null) uiBtn = u.uiBtn
+      if (u.uiSel != null) uiSel = u.uiSel
+      if (u.uiSbtn != null) uiSbtn = u.uiSbtn
+      if (u.uiMode != null) uiMode = u.uiMode
+      if (u.uiKnob != null) uiKnob = u.uiKnob
+      if (u.fold) _fold = { ..._fold, ...u.fold }
+      if (u.zoom != null) zoom = u.zoom
+      _pendingLb = u.lbId ?? null
+    } catch {}
+    _uiReady = true
     try { folders = await api.getFolders() } catch {}
     try { dmatrix = await api.densityMatrix() } catch {}
     // Restore persisted items (survives refresh + backend restart).
     try {
       const st = await api.getState()
       if (st.items && st.items.length) images = st.items.map(fromPublic)
+      if (_pendingLb) { const it = images.find(i => i.id === _pendingLb); if (it) openLightbox(it); _pendingLb = null }
     } catch {}
     // Auto-load default folder: appends any NEW unanalyzed images (dedups).
     try {
@@ -573,7 +598,7 @@
         </div></label>
       <label class="checkrow"><input type="checkbox" bind:checked={settings.make_preview} /> Preview before saving</label>
       <label class="checkrow"><input type="checkbox" bind:checked={settings.auto_analyze_on_upscale} /> Auto-analyze after upscale</label>
-      <details><summary>Detection</summary>
+      <details open={_fold.det ?? false} ontoggle={(e)=>foldSave("det",e.target.open)}><summary>Detection</summary>
         <label class="field"><span>YOLO model</span>
           <select bind:value={settings.model}>
             {#each ['yolo11n.pt','yolo11s.pt','yolo11m.pt','yolo11l.pt','yolo11x.pt'] as m}
@@ -587,7 +612,7 @@
         <label class="field"><span>Tile overlap - {settings.overlap}</span>
           <input type="range" min="0" max="0.5" step="0.05" bind:value={settings.overlap} /></label>
       </details>
-      <details><summary>Heatmap (density)</summary>
+      <details open={_fold.heat ?? false} ontoggle={(e)=>foldSave("heat",e.target.open)}><summary>Heatmap (density)</summary>
         <label class="field"><span>Model</span>
           <select bind:value={settings.density_model}
             onchange={() => { const v = dmatrix[settings.density_model] || []; if (!v.includes(settings.density_weights)) settings.density_weights = v[0] }}>
@@ -600,12 +625,12 @@
           <input type="range" min="0.01" max="1.0" step="0.01" bind:value={settings.heat_vmax} />
           <small class="hint">Lower = more intense (red sooner) &middot; Higher = cooler (needs denser crowd for red)</small></label>
       </details>
-      <details><summary>Routing and device</summary>
+      <details open={_fold.route ?? false} ontoggle={(e)=>foldSave("route",e.target.open)}><summary>Routing and device</summary>
         <label class="field"><span>Density/detection ratio - {settings.ratio}</span>
           <input type="range" min="1.5" max="15" step="0.5" bind:value={settings.ratio} /></label>
         <label class="checkrow"><input type="checkbox" bind:checked={settings.use_gpu} /> Use GPU if available</label>
       </details>
-      <details><summary>Interface</summary>
+      <details open={_fold.iface ?? false} ontoggle={(e)=>foldSave("iface",e.target.open)}><summary>Interface</summary>
         <label class="field"><span>Pill size - {uiPill}px</span>
           <input type="range" min="8" max="18" step="0.5" bind:value={uiPill} /></label>
         <label class="field"><span>Button size - {uiBtn}px</span>
@@ -630,7 +655,7 @@
           <input type="range" min="0" max="10" value="5" style="width:100%" />
         </div>
       </details>
-      <details><summary>Output</summary>
+      <details open={_fold.output ?? false} ontoggle={(e)=>foldSave("output",e.target.open)}><summary>Output</summary>
         <label class="field"><span>Save analyzed images to folder</span>
           <input type="text" bind:value={settings.output_dir} placeholder="/home/dave/Progs/top-counter/output" /></label>
         <small class="hint">Leave empty to keep results in temp only.</small>
@@ -865,8 +890,8 @@
                   <option value="bicubic">Bicubic</option>
                   <option value="bilinear">Bilinear</option>
                   <option value="esrgan">Real-ESRGAN (GPU)</option></select>
-                <details class="adjust-box" open={img.local?.up_adjust_open ?? false}
-                         ontoggle={(e) => { img.local = { ...(img.local || {}), up_adjust_open: e.target.open } }}>
+                <details class="adjust-box" open={_fold.up_adjust ?? false}
+                         ontoggle={(e)=>foldSave("up_adjust", e.target.open)}>
                   <summary>{(img.local.upscale_method ?? "lanczos") === "esrgan" ? "Real-ESRGAN options" : "Options"}</summary>
                   {#if (img.local.upscale_method ?? "lanczos") === "esrgan"}
                     <label class="field"><span>Tile - {img.local.upscale_tile ?? 512}px</span>
@@ -957,8 +982,8 @@
             </div>
             <button class="ghost sm wide" onclick={() => doUpscale(lightbox)} disabled={imgLoading[lightbox.id]}>
               {imgLoading[lightbox.id] ? "Upscaling..." : "Upscale"}</button>
-            <details class="adjust-box" open={lightbox.local?.adjust_open ?? false}
-                     ontoggle={(e) => { lightbox.local = { ...(lightbox.local || {}), adjust_open: e.target.open } }}>
+            <details class="adjust-box" open={_fold.lb_adjust ?? false}
+                     ontoggle={(e)=>foldSave("lb_adjust", e.target.open)}>
               <summary>Adjust</summary>
               <div class="adjust-pop">
                 <small class="hint">Classical resample - factor is the only parameter.</small>
@@ -981,8 +1006,8 @@
             {@const md = lightbox.local?.mode || "auto"}
             {@const subj = lightbox.local?.an_subject
               || (md === "density" ? "heatmap" : "confidence")}
-            <details class="adjust-box an-details" open={lightbox.local?.an_open ?? false}
-                     ontoggle={(e) => { lightbox.local = { ...(lightbox.local || {}), an_open: e.target.open } }}>
+            <details class="adjust-box an-details" open={_fold.lb_an ?? (lightbox._curve || lightbox._dense ? true : false)}
+                     ontoggle={(e)=>foldSave("lb_an", e.target.open)}>
               <summary>Details</summary>
               <div class="an-head">
                 <select class="method-sel" value={subj}
@@ -1230,10 +1255,11 @@
     background: var(--mint); color: #fff; font-size: 12px; cursor: pointer; }
   .an-run:disabled { opacity: .5; cursor: default; }
   .an-graph { position: relative; margin-top: 6px; }
-  .an-x { position: absolute; top: -2px; right: -2px; z-index: 2; width: 18px; height: 18px;
-    border: none; border-radius: 50%; background: var(--line); color: var(--ink);
-    font-size: 13px; line-height: 1; cursor: pointer; }
-  .an-x:hover { background: var(--dens); color: #fff; }
+  .an-x { position: absolute; top: -6px; right: -6px; z-index: 2; width: 20px; height: 20px;
+    display: flex; align-items: center; justify-content: center; padding: 0;
+    border: 1px solid var(--line); border-radius: 50%; background: var(--panel);
+    color: var(--muted); font-size: 15px; line-height: 0; cursor: pointer; }
+  .an-x:hover { background: var(--dens); color: #fff; border-color: var(--dens); }
   .lb-panel .field, .lb-panel .segmented, .lb-panel .sweep-curve { width: 100%; }
   .field.slider-only { margin-top: 4px; }
   .lb-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }

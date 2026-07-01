@@ -21,6 +21,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"],
                    allow_methods=["*"], allow_headers=["*"])
 
 SETTINGS_FILE = Path(__file__).resolve().parent / "settings.json"
+UI_STATE_FILE = Path(__file__).resolve().parent / "ui_state.json"
 BASE_DIR = Path(__file__).resolve().parent  # portable: project root = this file's dir
 
 # Stable storage (NOT /tmp) so data survives reboot.
@@ -287,6 +288,22 @@ def get_settings():
 @app.post("/api/settings")
 async def post_settings(settings: str = Form(...)):
     SETTINGS_FILE.write_text(json.dumps(json.loads(settings), indent=2))
+    return {"ok": True}
+
+
+@app.get("/api/ui_state")
+def get_ui_state():
+    if UI_STATE_FILE.exists():
+        try:
+            return json.loads(UI_STATE_FILE.read_text())
+        except Exception:
+            pass
+    return {}
+
+
+@app.post("/api/ui_state")
+async def post_ui_state(ui: str = Form(...)):
+    UI_STATE_FILE.write_text(json.dumps(json.loads(ui), indent=2))
     return {"ok": True}
 
 
