@@ -248,6 +248,13 @@ def public(iid):
         a = it["analyses"][it["current"]]
         rec, version, sett = a["record"], a["version"], a["settings"]
         base["source"] = a.get("source") or {"kind": "original"}
+        ssrc = base["source"]
+        if ssrc.get("dims"):
+            base["dims"] = ssrc["dims"]
+        elif ssrc.get("kind") == "upscaled" and ssrc.get("factor"):
+            ow, oh = _img_dims(it.get("orig_path") or it["path"])
+            f = ssrc["factor"]
+            base["dims"] = [round(ow * f), round(oh * f)]
     else:
         base["settings"] = _slim_settings(DEFAULTS)
         base["has_result"] = False
@@ -386,7 +393,7 @@ async def upscale_image(id: str = Form(...), factor: float = Form(1.5),
     it["orig_path"] = orig
     it["path"] = str(dst)
     it["upscaled"] = {"factor": factor, "method": method, "dims": info["new"]}
-    it["working_source"] = {"kind": "upscaled", "factor": factor, "method": method}
+    it["working_source"] = {"kind": "upscaled", "factor": factor, "method": method, "dims": info["new"]}
     _regen_thumb(id, orig)
     save_manifest()
     # Re-upscale of an already-analyzed image auto-analyzes into a NEW version
@@ -566,7 +573,8 @@ def _commit_record(it, iid, rec, s):
         it["preview"] = {"record": rec, "settings": s, "token": _tok()}
         return
     version = len(it["analyses"])
-    src = it.get("working_source") or {"kind": "original"}
+    src = dict(it.get("working_source") or {"kind": "original"})
+    src.setdefault("dims", _img_dims(it["path"]))
     it["analyses"].append({"version": version, "record": rec, "settings": s, "source": src})
     it["current"] = len(it["analyses"]) - 1
     it["preview"] = None
@@ -617,7 +625,8 @@ async def commit_preview(id: str = Form(...)):
         except Exception as _e:
             print(f"[dmap] persist failed: {_e}")
     slim = {k: v for k, v in rec.items() if k not in ("preds", "dmap", "_cache")}
-    src = it.get("working_source") or {"kind": "original"}
+    src = dict(it.get("working_source") or {"kind": "original"})
+    src.setdefault("dims", _img_dims(it["path"]))
     it["analyses"].append({"version": version, "record": slim,
                            "settings": it["preview"]["settings"], "source": src})
     it["current"] = len(it["analyses"]) - 1

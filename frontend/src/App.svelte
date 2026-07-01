@@ -763,11 +763,10 @@
                     {#each (dmatrix[img.local.density_model] || []) as w}<option value={w}>{w}</option>{/each}</select></label>
                 <label class="field inline"><span>Scale {img.local.heat_vmax}</span>
                   <input type="range" min="0.01" max="1.0" step="0.01" bind:value={img.local.heat_vmax}
-                         onchange={() => rerenderHeat(img)} /></label>
+                         oninput={() => rerenderHeatDebounced(img)} /></label>
                 <label class="field inline"><span>Gamma {(img.local.heat_gamma ?? 0.6).toFixed(2)}</span>
                   <input type="range" min="0.2" max="2.0" step="0.05" value={img.local.heat_gamma ?? 0.6}
-                         oninput={(e) => img.local.heat_gamma = parseFloat(e.target.value)}
-                         onchange={() => rerenderHeat(img)} /></label>
+                         oninput={(e) => { img.local.heat_gamma = parseFloat(e.target.value); rerenderHeatDebounced(img) }} /></label>
                 {#if img._heat_stale}<small class="hint">Re-analyze in Heatmap mode to enable live tuning.</small>{/if}
                 <button class="ghost wide auto-tune" onclick={() => optimizeDensityOne(img)}
                         disabled={current === img.id}
@@ -827,10 +826,12 @@
   <div class="lightbox" role="presentation" onclick={() => lightbox = null}>
     <div class="lightbox-inner" role="presentation" onclick={e => e.stopPropagation()}>
       <div class="lightbox-bar">
-        <span><b>{lightbox.name}</b>
-          <span class="pill {lightbox.method === 'detection' ? 'det' : 'dens'}">{label(lightbox.method)} - {lightbox.count}</span>
-          {#if lightbox.dims}<span class="lb-dims">{lightbox.dims[0]}×{lightbox.dims[1]} px</span>{/if}
-          {#if lightbox.upscaled}<span class="pill up">×{lightbox.upscaled.factor} upscaled</span>{/if}</span>
+        <span class="lb-title"><b>{lightbox.name}</b>
+          <span class="pills">
+            <span class="pill {lightbox.method === 'detection' ? 'det' : 'dens'}">{label(lightbox.method)} - {lightbox.count}</span>
+            {#if lightbox.dims}<span class="pill res">{lightbox.dims[0]}×{lightbox.dims[1]} px</span>{/if}
+            <span class="pill up">×{lightbox.source?.kind === "upscaled" ? lightbox.source.factor : "1.0"} upscaled</span>
+          </span></span>
         <span class="lb-nav">
           <button class="ghost sm navbtn" onclick={() => switchLightbox(-1)} disabled={lbIdx <= 0}>‹</button>
           {#if lbIdx > 0}<img class="navthumb" src={images[lbIdx-1].thumb} alt="prev" />{:else}<span class="navthumb placeholder"></span>{/if}
@@ -935,11 +936,10 @@
           {:else}
             <label class="field inline"><span>Scale {lightbox.local.heat_vmax}</span>
               <input type="range" min="0.01" max="1.0" step="0.01" bind:value={lightbox.local.heat_vmax}
-                     onchange={() => rerenderHeat(lightbox)} /></label>
+                     oninput={() => rerenderHeatDebounced(lightbox)} /></label>
             <label class="field inline"><span>Gamma {(lightbox.local.heat_gamma ?? 0.6).toFixed(2)}</span>
               <input type="range" min="0.2" max="2.0" step="0.05" value={lightbox.local.heat_gamma ?? 0.6}
-                     oninput={(e) => lightbox.local.heat_gamma = parseFloat(e.target.value)}
-                     onchange={() => rerenderHeat(lightbox)} /></label>
+                     oninput={(e) => { lightbox.local.heat_gamma = parseFloat(e.target.value); rerenderHeatDebounced(lightbox) }} /></label>
             {#if lightbox._heat_stale}<small class="hint">Re-analyze in Heatmap mode to enable live tuning.</small>{/if}
           {/if}
         </div>
@@ -1015,9 +1015,9 @@
   .tile-body { padding: 12px; }
   .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
   .fname { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-  .pill { font-size: 11.5px; padding: 3px 10px; border-radius: 99px; color: #fff; white-space: nowrap; flex-shrink: 0; }
-  .pill.det { background: var(--det); } .pill.dens { background: var(--dens); }
-  .pill.idle { background: #586273; } .pill.err { background: #c0392b; }
+  .pill { font-size: 11.5px; padding: 3px 10px; border-radius: 99px; background: transparent; border: 1px solid currentColor; white-space: nowrap; flex-shrink: 0; }
+  .pill.det { color: var(--det); } .pill.dens { color: var(--dens); }
+  .pill.idle { color: #8792a3; } .pill.err { color: #e05a4a; }
   .small { font-size: 12px; margin: 7px 0; } .muted { color: var(--muted); }
   .vbtn { padding: 1px 8px; background: transparent; border: 1px solid #fff5; color: #fff; }
   .segmented { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; margin-top: 4px; }
@@ -1049,8 +1049,13 @@
   .lightbox-bar > .count-bd { flex: 0 0 auto; }
   .lightbox-bar > .lb-prog { flex: 0 0 auto; }
   .lightbox-bar > .row { margin-left: auto; }
-  .lb-dims { font-size: 12px; color: var(--muted); }
-  .pill.up { background: #2a2017; border: 1px solid #5a3d28; color: var(--dens); }
+  .lb-title { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; }
+  .lb-title > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pills { display: inline-flex; gap: 6px; flex: 0 0 auto; }
+  .pill.res { color: var(--muted); }
+  .lightbox-bar > .lb-nav { flex: 0 0 auto; }
+  .lightbox-bar > .row { flex: 1 1 0; justify-content: flex-end; }
+  .pill.up { color: #a78bfa; }
   .upscale-row { display: flex; gap: 8px; margin-top: 6px; }
   .upscale-controls { display: flex; flex-direction: column; gap: 6px; }
   .upscale-controls .slider-only { margin: 0; min-width: 0; }
