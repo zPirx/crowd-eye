@@ -1,0 +1,22 @@
+# CPU-ONLY install (no CUDA/nvidia libs). Small torch.
+# Use: pip install -r requirements-cpu.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+# Crowd Counter - backend dependencies.
+# Install: python -m venv venv && source venv/bin/activate && pip install -r requirements.txt
+# For CPU-only torch (smaller), first:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+fastapi
+uvicorn[standard]
+python-multipart
+pillow
+numpy
+scipy
+matplotlib
+torch
+torchvision
+ultralytics        # YOLO11 detection
+sahi               # tiled inference
+lwcc               # density crowd-counting models
+gdown              # LWCC weight downloads

@@ -125,6 +125,29 @@ def density(path, weights, full_res, model_name="DM-Count"):
 UPSCALE_METHODS = {"lanczos": Image.LANCZOS, "bicubic": Image.BICUBIC,
                    "bilinear": Image.BILINEAR}
 
+ESRGAN_DIR = Path(__file__).parent / "models" / "esrgan"
+ESRGAN_DIR.mkdir(parents=True, exist_ok=True)
+_ESRGAN = {"model": None}
+
+
+def _get_esrgan():
+    """Lazy vendored Real-ESRGAN x4 loader (torch-only, no basicsr)."""
+    if _ESRGAN["model"] is None:
+        try:
+            import torch
+            import engine_esrgan as _E
+        except ImportError as e:
+            raise RuntimeError("torch missing -- run ./install.sh") from e
+        wpath = ESRGAN_DIR / "RealESRGAN_x4plus.pth"
+        if not wpath.exists():
+            import urllib.request
+            url = ("https://github.com/xinntao/Real-ESRGAN/releases/"
+                   "download/v0.1.0/RealESRGAN_x4plus.pth")
+            urllib.request.urlretrieve(url, wpath)   # first-use auto-fetch (~64MB)
+        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        _ESRGAN["model"] = {"net": _E.load_rrdbnet(str(wpath), dev), "dev": dev}
+    return _ESRGAN["model"]
+
 
 def upscale(src, dst, factor=2, method="lanczos", dry_run=False):
     """Uniform integer upscale. Aspect preserved -> normalized tags stay valid."""
@@ -134,6 +157,17 @@ def upscale(src, dst, factor=2, method="lanczos", dry_run=False):
     nh = max(1, round(nw * h / w))   # derive h from w -> aspect exact, tags stay valid
     info = {"old": [w, h], "new": [nw, nh], "factor": factor, "method": method}
     if dry_run:
+        return info
+    if method == "esrgan":
+        import numpy as _np
+        import engine_esrgan as _E
+        m = _get_esrgan()
+        arr = _np.array(im)[:, :, ::-1].copy()          # RGB->BGR
+        out = _E.enhance(m["net"], arr, m["dev"])        # native x4, tiled
+        out_im = Image.fromarray(out[:, :, ::-1].copy()) # BGR->RGB
+        if out_im.size != (nw, nh):                      # exact factor, aspect-exact
+            out_im = out_im.resize((nw, nh), Image.LANCZOS)
+        out_im.save(dst, quality=95)
         return info
     resample = UPSCALE_METHODS.get(method, Image.LANCZOS)
     im.resize((nw, nh), resample).save(dst, quality=95)
