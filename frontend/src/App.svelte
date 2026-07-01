@@ -258,8 +258,8 @@
   async function gotoVersion(img, idx0) {
     if (idx0 < 0 || idx0 >= img.total) return
     const res = await api.selectVersion(img.id, idx0)
-    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res } : i)
-    if (lightbox && lightbox.id === img.id) lightbox = { ...lightbox, error: null, ...res, overlay: (res.overlay || lightbox.overlay) + "?t=" + Date.now(), local: { ...lightbox.local, mode: (res.auto_method && res.auto_method === res.method && (lightbox.local?.mode === "auto" || !lightbox.local?.mode)) ? "auto" : (res.method || lightbox.local?.mode), heat_vmax: res.heat_vmax ?? lightbox.local?.heat_vmax, heat_gamma: res.heat_gamma ?? lightbox.local?.heat_gamma } }
+    images = images.map(i => i.id === img.id ? { ...i, error: null, ...res, local: { ...i.local, mode: res.method || i.local?.mode, heat_vmax: res.heat_vmax ?? i.local?.heat_vmax, heat_gamma: res.heat_gamma ?? i.local?.heat_gamma } } : i)
+    if (lightbox && lightbox.id === img.id) lightbox = { ...lightbox, error: null, ...res, overlay: (res.overlay || lightbox.overlay) + "?t=" + Date.now(), local: { ...lightbox.local, mode: res.method || lightbox.local?.mode, heat_vmax: res.heat_vmax ?? lightbox.local?.heat_vmax, heat_gamma: res.heat_gamma ?? lightbox.local?.heat_gamma } }
   }
   function setTileMode(id, mode) {
     images = images.map(i => i.id === id ? { ...i, local: { ...i.local, mode } } : i)
