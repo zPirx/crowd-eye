@@ -20,6 +20,13 @@
   let analyzing = $state(false)
   let current = $state(null)
   let imgLoading = $state({})
+  let uiPill = $state(11.5), uiBtn = $state(13), uiSel = $state(13)
+  $effect(() => {
+    const r = document.documentElement.style
+    r.setProperty("--pill-size", uiPill + "px")
+    r.setProperty("--btn-size", uiBtn + "px")
+    r.setProperty("--sel-size", uiSel + "px")
+  })
   let progress = $state({ done: 0, total: 0 })
   let status = $state('')
   let lightbox = $state(null)
@@ -594,6 +601,22 @@
           <input type="range" min="1.5" max="15" step="0.5" bind:value={settings.ratio} /></label>
         <label class="checkrow"><input type="checkbox" bind:checked={settings.use_gpu} /> Use GPU if available</label>
       </details>
+      <details><summary>Interface</summary>
+        <label class="field"><span>Pill size - {uiPill}px</span>
+          <input type="range" min="8" max="18" step="0.5" bind:value={uiPill} /></label>
+        <label class="field"><span>Button size - {uiBtn}px</span>
+          <input type="range" min="9" max="20" step="0.5" bind:value={uiBtn} /></label>
+        <label class="field"><span>Dropdown size - {uiSel}px</span>
+          <input type="range" min="9" max="20" step="0.5" bind:value={uiSel} /></label>
+        <div class="ui-preview">
+          <span class="preview-label">Preview</span>
+          <div class="preview-row">
+            <span class="pill det">Detection - 42</span>
+            <select><option>Dropdown</option></select>
+          </div>
+          <button class="primary">Big button</button>
+        </div>
+      </details>
       <details><summary>Output</summary>
         <label class="field"><span>Save analyzed images to folder</span>
           <input type="text" bind:value={settings.output_dir} placeholder="/home/dave/Progs/top-counter/output" /></label>
@@ -940,6 +963,82 @@
           </div>
           <button class="primary sm wide" onclick={reanalyzeLb} disabled={current === lightbox.id}>
             {current === lightbox.id ? "Analyzing..." : "Analyze"}</button>
+
+          {#if (lightbox.local?.mode || "auto") !== "auto" || true}
+            {@const md = lightbox.local?.mode || "auto"}
+            {@const subj = lightbox.local?.an_subject
+              || (md === "density" ? "heatmap" : "confidence")}
+            <details class="adjust-box an-details" open={lightbox.local?.an_open ?? false}
+                     ontoggle={(e) => { lightbox.local = { ...(lightbox.local || {}), an_open: e.target.open } }}>
+              <summary>Details</summary>
+              <div class="an-head">
+                <select class="method-sel" value={subj}
+                        onchange={(e) => lightbox.local = { ...(lightbox.local||{}), an_subject: e.target.value }}>
+                  {#if md === "auto" || md === "detection"}
+                    <option value="confidence">Confidence sweep</option>
+                    <option value="modelsize">Model size</option>
+                  {/if}
+                  {#if md === "auto" || md === "density"}
+                    <option value="heatmap">Heatmap models</option>
+                  {/if}
+                </select>
+                <button class="an-run" onclick={() => { if (subj==="heatmap") optimizeDensityLb(); else if (subj==="modelsize") reanalyzeLb(); else optimizeLb() }}
+                        disabled={current === lightbox.id}>
+                  {current === lightbox.id ? "…" : "Analyze"}</button>
+              </div>
+
+              {#if subj === "modelsize"}
+                <label class="field"><span>YOLO model</span>
+                  <select bind:value={lightbox.local.model}>
+                    <option value="yolo11n.pt">n (fast)</option>
+                    <option value="yolo11s.pt">s</option>
+                    <option value="yolo11m.pt">m</option>
+                    <option value="yolo11l.pt">l</option>
+                    <option value="yolo11x.pt">x (accurate)</option></select></label>
+              {/if}
+
+              {#if subj === "confidence" && lightbox._curve?.curve}
+                <div class="an-graph">
+                  <button class="an-x" title="clear" onclick={() => lightbox = { ...lightbox, _curve: null }}>×</button>
+                  <div class="sweep-curve">
+                    {#each lightbox._curve.curve as pt, i}
+                      <button type="button" class="sweep-pt"
+                              class:win={pt.conf === lightbox._curve.winner_conf}
+                              class:cur={pt.conf === lightbox.local?.conf}
+                              onclick={() => applyConfLb(i, pt.conf)}
+                              title={"conf " + pt.conf + " → " + pt.count + " found"}>
+                        <span class="sp-bar" style="height:{barH(pt.count, lightbox._curve.curve)}%"></span>
+                        <span class="sp-conf">{pt.conf}</span>
+                      </button>
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+
+              {#if subj === "heatmap" && lightbox._dense?.combos?.length}
+                <div class="an-graph">
+                  <button class="an-x" title="clear" onclick={() => lightbox = { ...lightbox, _dense: null }}>×</button>
+                  <div class="sweep-curve dense-curve">
+                    {#each lightbox._dense.combos as c, i}
+                      <button type="button" class="sweep-pt"
+                              class:win={lightbox.density_sweep && c.model === lightbox.density_sweep.winner.model && c.weights === lightbox.density_sweep.winner.weights}
+                              class:cur={c.model === lightbox.local.density_model && c.weights === lightbox.local.density_weights}
+                              class:failed={c.error} disabled={!!c.error}
+                              onclick={() => applyDensity(lightbox, i, c.model, c.weights)}
+                              title={c.error ? c.model + '/' + c.weights + ' failed' : c.model + '/' + c.weights + ' → ' + c.count}>
+                        <span class="sp-bar" style="height:{barH(c.count, lightbox._dense.combos)}%"></span>
+                        <span class="sp-conf">{c.model[0]}{c.weights[2] ?? c.weights[0]}</span>
+                      </button>
+                    {/each}
+                  </div>
+                  <small class="hint">
+                    {#if lightbox._dense.running}Testing {lightbox._dense.current}… ({lightbox._dense.done}/{lightbox._dense.total})
+                    {:else if lightbox.density_sweep}Median {lightbox.density_sweep.median} · {lightbox.density_sweep.min}–{lightbox.density_sweep.max} · click a bar{/if}
+                  </small>
+                </div>
+              {/if}
+            </details>
+          {/if}
         </div>
 
         <div class="lb-panel">
@@ -953,22 +1052,6 @@
           {#if (lightbox.local?.adjust_tab || tabForMode(lightbox)) !== "heat"}
             <label class="field"><span>Confidence - {lightbox.local?.conf}</span>
               <input type="range" min="0.01" max="0.9" step="0.01" bind:value={lightbox.local.conf} /></label>
-            <button class="ghost sm wide" onclick={optimizeLb} disabled={current === lightbox.id}>
-              {current === lightbox.id ? "Analyzing..." : "Analyze confidence"}</button>
-            {#if lightbox._curve?.curve}
-              <div class="sweep-curve">
-                {#each lightbox._curve.curve as pt, i}
-                  <button type="button" class="sweep-pt"
-                          class:win={pt.conf === lightbox._curve.winner_conf}
-                          class:cur={pt.conf === lightbox.local?.conf}
-                          onclick={() => applyConfLb(i, pt.conf)}
-                          title={"conf " + pt.conf + " → " + pt.count + " found"}>
-                    <span class="sp-bar" style="height:{barH(pt.count, lightbox._curve.curve)}%"></span>
-                    <span class="sp-conf">{pt.conf}</span>
-                  </button>
-                {/each}
-              </div>
-            {/if}
           {:else}
             <label class="field inline"><span>Scale {lightbox.local.heat_vmax}</span>
               <input type="range" min="0.01" max="1.0" step="0.01" bind:value={lightbox.local.heat_vmax}
@@ -1022,6 +1105,9 @@
   .wide { width: 100%; margin-top: 8px; }
   .checkrow { font-size: 12.5px; color: var(--muted); display: flex; align-items: center; gap: 7px; margin: 8px 0; }
   .hint { display: block; color: var(--muted); font-size: 11px; margin-top: 4px; line-height: 1.4; }
+  .ui-preview { margin-top: 10px; padding: 10px; border: 1px dashed var(--line); border-radius: 9px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+  .preview-label { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .preview-row { display: flex; gap: 8px; align-items: center; width: 100%; }
   .mode { margin-bottom: 12px; }
   .dropzone { border: 1.5px dashed var(--line); border-radius: 11px; padding: 20px 14px; display: flex;
     flex-direction: column; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; text-align: center; transition: .15s; cursor: pointer; }
@@ -1051,7 +1137,7 @@
   .tile-body { padding: 12px; }
   .tile-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
   .fname { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-  .pill { font-size: 11.5px; padding: 3px 10px; border-radius: 99px; background: transparent; border: 1px solid currentColor; white-space: nowrap; flex-shrink: 0; }
+  .pill { font-size: var(--pill-size, 11.5px); padding: calc(var(--pill-size,11.5px)*0.26) calc(var(--pill-size,11.5px)*0.87); border-radius: 99px; background: transparent; border: 1px solid currentColor; white-space: nowrap; flex-shrink: 0; }
   .pill.det { color: var(--det); } .pill.dens { color: var(--dens); }
   .pill.idle { color: #8792a3; } .pill.err { color: #e05a4a; }
   .small { font-size: 12px; margin: 7px 0; } .muted { color: var(--muted); }
@@ -1121,6 +1207,17 @@
   .lb-panel { flex: 1 1 200px; min-width: 180px; max-width: 260px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   .lb-panel h4 { margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  .an-details { margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .an-head { display: flex; gap: 6px; align-items: center; }
+  .an-head .method-sel { flex: 1; }
+  .an-run { flex: 0 0 auto; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--mint);
+    background: var(--mint); color: #fff; font-size: 12px; cursor: pointer; }
+  .an-run:disabled { opacity: .5; cursor: default; }
+  .an-graph { position: relative; margin-top: 6px; }
+  .an-x { position: absolute; top: -2px; right: -2px; z-index: 2; width: 18px; height: 18px;
+    border: none; border-radius: 50%; background: var(--line); color: var(--ink);
+    font-size: 13px; line-height: 1; cursor: pointer; }
+  .an-x:hover { background: var(--dens); color: #fff; }
   .lb-panel .field, .lb-panel .segmented, .lb-panel .sweep-curve { width: 100%; }
   .field.slider-only { margin-top: 4px; }
   .lb-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }

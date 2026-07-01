@@ -1,4 +1,6 @@
 :root {
+  --ctl-pad: 6px;
+  --pill-size: 11.5px; --btn-size: 13px; --sel-size: 13px;
   --bg: #0f141c; --panel: #19212e; --panel-2: #212b3a;
   --line: #2b3647; --ink: #e7ebf2; --muted: #8b97ab;
   --accent: #5c7da3; --accent-hover: #6d8fb6;
@@ -14,9 +16,9 @@ h1,h2,h3,h4 { font-weight: 600; }
 h3 { font-size: 14px; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; }
 
 button {
-  font: inherit; font-size: 13px; cursor: pointer;
+  font: inherit; font-size: var(--btn-size); cursor: pointer;
   border: 1px solid var(--line); background: var(--panel-2); color: var(--ink);
-  padding: 7px 12px; border-radius: 9px; transition: .15s; line-height: 1;
+  padding: calc(var(--btn-size) * 0.54) calc(var(--btn-size) * 0.92); border-radius: 9px; transition: .15s; line-height: 1;
 }
 button:hover { border-color: var(--accent); background: #283346; }
 button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
@@ -26,7 +28,7 @@ button.ghost { background: transparent; }
 button.ghost:hover { background: var(--panel-2); }
 
 input[type=text], select {
-  font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line);
+  font: inherit; font-size: var(--sel-size); width: 100%; padding: calc(var(--sel-size) * 0.46) 10px; border: 1px solid var(--line);
   border-radius: 9px; background: var(--panel); color: var(--ink);
 }
 input[type=range] {
