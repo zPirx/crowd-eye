@@ -421,8 +421,11 @@ async def revert_upscale(id: str = Form(...)):
         return JSONResponse({"error": "not upscaled"}, status_code=400)
     # Revert ONLY resets the working source to the true original.
     # History + version-keyed upscaled files are UNTOUCHED (no unlink -> no orphan bug).
-    it["path"] = it.get("orig_path") or it["path"]
+    orig = it.get("orig_path")
+    if orig and Path(orig).exists():
+        it["path"] = orig            # authoritative: back to TRUE original
     it.pop("upscaled", None)
+    it.pop("orig_path", None)        # working source is original now -> no stale ref
     it["working_source"] = {"kind": "original"}
     _regen_thumb(id, it["path"])
     save_manifest()
@@ -455,7 +458,7 @@ async def stage(folder: str = Form(""), files: list[UploadFile] = File(default=[
 
     added = []
     for p in paths:
-        if any(it["path"] == str(p) for it in STATE["items"].values()):
+        if any((it.get("orig_path") or it["path"]) == str(p) for it in STATE["items"].values()):
             continue
         iid = uuid.uuid4().hex[:8]
         try:

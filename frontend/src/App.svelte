@@ -881,7 +881,8 @@
               <select class="method-sel" bind:value={lightbox.local.upscale_method}>
                 <option value="lanczos">Lanczos</option>
                 <option value="bicubic">Bicubic</option>
-                <option value="bilinear">Bilinear</option></select>
+                <option value="bilinear">Bilinear</option>
+                <option value="esrgan">Real-ESRGAN (GPU)</option></select>
             </div>
             <button class="ghost sm wide" onclick={() => doUpscale(lightbox)} disabled={imgLoading[lightbox.id]}>
               {imgLoading[lightbox.id] ? "Upscaling..." : "Upscale"}</button>
