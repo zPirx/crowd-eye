@@ -38,6 +38,21 @@ uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 - CSV / JSON export; results persist across restarts (disk-backed)
 - Download-all-models button; models stored inside the project
 
+## Roadmap
+
+Planned milestones (subject to change):
+
+- Progress bars and time estimates across all operations
+- Model-size sweep (compare YOLO variants per image)
+- Per-region confidence
+- Manual person tagging (correct a count by hand)
+- Vision-model cross-check for count plausibility
+- Multi-model ensemble / detection fusion
+- Point-based detection for extreme density
+- Video / multi-frame counting
+- One-port deployment bundle with optional auth
+- Fine-tuning on your own labeled crowds
+
 ## Requirements
 
 - Python 3.10+ (tested on 3.14)
@@ -179,20 +194,6 @@ settings.json     saved analysis settings - not in git
 ui_state.json     saved UI view-state (sizes, folds, zoom) - not in git
 ```
 
-## Roadmap
-
-Planned milestones (subject to change):
-
-- Progress bars and time estimates across all operations
-- Model-size sweep (compare YOLO variants per image)
-- Per-region confidence
-- Manual person tagging (correct a count by hand)
-- Vision-model cross-check for count plausibility
-- Multi-model ensemble / detection fusion
-- Point-based detection for extreme density
-- Video / multi-frame counting
-- One-port deployment bundle with optional auth
-- Fine-tuning on your own labeled crowds
 
 ## License
 
