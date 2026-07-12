@@ -47,7 +47,7 @@ echo "=== KEY FILES (exists? lines) ==="
 for f in engine.py api.py requirements.txt start.sh stop.sh \
   frontend/src/App.svelte frontend/src/lib/api.js frontend/src/app.css \
   frontend/index.html frontend/vite.config.js \
-  docs/READ_FIRST_CLAUDE.md docs/ROADMAP.md docs/USER_TODO.md \
+  docs/READ_FIRST.md docs/ROADMAP.md docs/USER_TODO.md \
   patches/README_patches.md ; do
   if [ -f "$f" ]; then printf "  OK  %5s  %s\n" "$(wc -l < "$f")" "$f"
   else                 printf "  ??  %5s  %s\n" "-" "$f"; fi
