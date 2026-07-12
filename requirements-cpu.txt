@@ -1,12 +1,14 @@
-# CPU-ONLY install (no CUDA/nvidia libs). Small torch.
-# Use: pip install -r requirements-cpu.txt
+# CPU-ONLY install (no CUDA / nvidia-* libs) - same packages as requirements.txt,
+# but torch + torchvision resolve ONLY from PyTorch's CPU wheel index below.
+# Works standalone: pip install -r requirements-cpu.txt
+# (or run ./install.sh / install.bat and pick [2] CPU-only).
+
+# torch pinned to the CPU index so pip can't pull the default CUDA build from PyPI.
 --extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
 
-# Crowd Counter - backend dependencies.
-# Install: python -m venv venv && source venv/bin/activate && pip install -r requirements.txt
-# For CPU-only torch (smaller), first:
-#   pip install torch --index-url https://download.pytorch.org/whl/cpu
-
+# everything else from PyPI (default index)
 fastapi
 uvicorn[standard]
 python-multipart
@@ -14,8 +16,6 @@ pillow
 numpy
 scipy
 matplotlib
-torch
-torchvision
 ultralytics        # YOLO11 detection
 sahi               # tiled inference
 lwcc               # density crowd-counting models

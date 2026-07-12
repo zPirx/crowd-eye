@@ -76,42 +76,78 @@ If you have never used Python on Windows, pick ONE of these. Either works.
    python --version
    ```
 
-   You should see a version number. If "python is not recognized" appears, the
+   A version number means you are ready. If "python is not recognized" appears, the
    PATH box was not ticked - re-run the installer and enable it.
-
-You also need Node.js: download the "LTS" installer from https://nodejs.org and
-run it with default options. Verify with `node --version`.
 
 ### Option B - Miniconda (good if you want isolated environments)
 
 1. Download Miniconda from https://www.anaconda.com/download/success (Windows
    64-bit) and install with default options.
 2. Open **Anaconda Prompt** from the Start menu.
-3. Create and activate an environment:
+3. Create and activate an environment, then use it in place of the `venv` below:
 
    ```bat
    conda create -n crowd python=3.12 -y
    conda activate crowd
    ```
 
-   With Miniconda you use this `crowd` environment instead of a `venv` (skip the
-   `python -m venv venv` step below). Node.js still comes from https://nodejs.org.
+Either way you also need Node.js: download the "LTS" installer from
+https://nodejs.org and run it with default options. Verify with `node --version`.
 
 ## Install
+
+Clone the repo first:
 
 ```bash
 git clone https://github.com/zPirx/crowd-eye.git
 cd crowd-eye
-# backend
+```
+
+### Recommended: the installer script
+
+The installer creates the virtual environment, lets you pick a **GPU/CUDA** or
+**CPU-only** PyTorch build, and optionally pre-downloads the Real-ESRGAN weights.
+
+**Windows:**
+
+```bat
+install.bat
+```
+
+**Linux / macOS:**
+
+```bash
+./install.sh
+```
+
+Then install the frontend dependencies:
+
+```bash
+cd frontend && npm install && cd ..
+```
+
+Miniconda users: activate your `crowd` environment first, then run the installer -
+it detects and uses the active environment instead of creating a `venv`.
+
+### Manual install (if you prefer to do it by hand)
+
+```bash
 python -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+
+# activate the environment:
+source venv/bin/activate            # Linux / macOS
+# venv\Scripts\activate.bat         # Windows (Command Prompt)
+# venv\Scripts\Activate.ps1         # Windows (PowerShell)
+
+pip install -r requirements.txt     # GPU/CUDA build
+# pip install -r requirements-cpu.txt   # CPU-only build (no NVIDIA libs)
+
 # frontend
 cd frontend && npm install && cd ..
 ```
 
-Miniconda users: skip `python -m venv venv` and the activate line - just make sure
-your `crowd` environment is active, then run `pip install -r requirements.txt`.
+On PowerShell, if `Activate.ps1` is blocked by the execution policy, run
+`Set-ExecutionPolicy -Scope Process RemoteSigned` once in that window first.
 
 ## Run (Linux / macOS)
 
@@ -135,7 +171,7 @@ By default the two servers run as a split view in one Konsole window via tmux. I
 tmux is not installed it falls back to separate windows automatically. In the tmux
 split, hold **Shift** while selecting to copy with the terminal's own clipboard.
 
-Stop everything with `./stop.sh`.
+Stop everything with `./stop.sh` (or `./stop.sh --restart` to stop then relaunch).
 
 ## Run (Windows)
 
@@ -144,8 +180,16 @@ start.bat
 ```
 
 `start.bat` activates the venv and opens the backend (:8000) and frontend (:5173)
-in two separate console windows. Re-running it restarts both. Close the two windows
-to stop the servers.
+in two separate console windows. Re-running it restarts both.
+
+Stop the servers with:
+
+```bat
+stop.bat
+```
+
+`stop.bat` closes both server windows and frees ports 8000 and 5173. (Closing the
+two console windows by hand also works.)
 
 Windows notes:
 - No tmux/Konsole split - the two console windows are the equivalent.
@@ -181,19 +225,20 @@ internet.
 ## Project layout
 
 ```
-api.py            FastAPI backend (endpoints, persistence, routing)
-engine.py         model logic (detection, density, overlays, analyze)
-start.sh stop.sh  dev launchers (Linux / macOS)
-start.bat         dev launcher (Windows)
-frontend/         Svelte app (src/App.svelte is the whole UI)
-examples/         sample crowd images (shown in the folder picker)
-assets/           README images
-models/           downloaded weights (yolo/, density/) - not in git
-.crowddata/       runtime cache + results - not in git
-settings.json     saved analysis settings - not in git
-ui_state.json     saved UI view-state (sizes, folds, zoom) - not in git
+api.py             FastAPI backend (endpoints, persistence, routing)
+engine.py          model logic (detection, density, overlays, analyze)
+install.sh         all-in-one installer (Linux / macOS)
+install.bat        all-in-one installer (Windows)
+start.sh stop.sh   dev launchers (Linux / macOS)
+start.bat stop.bat dev launchers (Windows)
+frontend/          Svelte app (src/App.svelte is the whole UI)
+examples/          sample crowd images (shown in the folder picker)
+assets/            README images
+models/            downloaded weights (yolo/, density/) - not in git
+.crowddata/        runtime cache + results - not in git
+settings.json      saved analysis settings - not in git
+ui_state.json      saved UI view-state (sizes, folds, zoom) - not in git
 ```
-
 
 ## License
 
