@@ -11,7 +11,7 @@ auto-routed per image:
 A FastAPI backend wraps the models; a Svelte frontend provides the UI. Runs locally,
 uses your GPU if available, reachable from a phone over your LAN or Tailscale.
 
-![Crowd Counter UI](assets/readme_preview.jpeg)
+[![Crowd Counter UI](assets/readme_full.jpeg)](assets/readme_full.jpeg)
 
 ## Features
 
