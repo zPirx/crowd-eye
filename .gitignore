@@ -34,3 +34,4 @@ frontend/dist/
 # local working images (not shared; use examples/ for the repo set)
 pictures/
 .dev_center/
+.craftwerk/
