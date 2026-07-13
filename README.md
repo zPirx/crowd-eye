@@ -240,6 +240,14 @@ settings.json      saved analysis settings - not in git
 ui_state.json      saved UI view-state (sizes, folds, zoom) - not in git
 ```
 
+## How this code was made
+
+This code is AI-drafted but human-directed and human-verified from the concept phase through every single step. Including testing and checking the code comments.
+
+No agent tools like Claude Code or Codex are involved. Every step is executed manually by me and every result is checked and thoroughly tested.
+
+Full policy: https://github.com/zPirx/.github/blob/main/AI_POLICY.md
+
 ## License
 
 Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
@@ -247,3 +255,4 @@ Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
 Note: this project depends on Ultralytics YOLO11, which is licensed under
 **AGPL-3.0**. If you distribute or network-serve a derivative, the AGPL terms on
 that dependency may apply to your usage. Review before distributing publicly.
+
