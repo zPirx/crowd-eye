@@ -250,9 +250,17 @@ Full policy: https://github.com/zPirx/.github/blob/main/AI_POLICY.md
 
 ## License
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE).
+AGPL-3.0-only, see [LICENSE](LICENSE).
 
-Note: this project depends on Ultralytics YOLO11, which is licensed under
-**AGPL-3.0**. If you distribute or network-serve a derivative, the AGPL terms on
-that dependency may apply to your usage. Review before distributing publicly.
+Copyright (C) 2026 zPirx.
+
+crowd-eye uses Ultralytics YOLO11, which is AGPL-3.0. A work that includes it
+must be AGPL-compatible, so crowd-eye is AGPL-3.0-only.
+
+Section 13 matters here. crowd-eye is a network service. If you run a modified
+version and let other people reach it over a network, you must offer them the
+source of your modifications.
+
+Using this code in a closed product would require replacing YOLO11 with a
+permissively licensed detector, or buying an Ultralytics Enterprise license.
 
