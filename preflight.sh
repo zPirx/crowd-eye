@@ -7,9 +7,9 @@ set -u
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT" || exit 1
 
-# Full-run log -> docs/ (gitignored), overwritten each run. Paste-once: when the
+# Full-run log -> werk/ (gitignored), overwritten each run. Paste-once: when the
 # SUMMARY says ALL GREEN there is nothing to copy; otherwise copy the flagged lines.
-SSLOG="docs/preflight.log"
+SSLOG="werk/preflight.log"
 mkdir -p docs
 exec > >(tee "$SSLOG") 2>&1
 [ -f "$ROOT/venv/bin/activate" ] && source "$ROOT/venv/bin/activate"
@@ -47,18 +47,26 @@ echo "=== KEY FILES (exists? lines) ==="
 for f in engine.py api.py requirements.txt start.sh stop.sh \
   frontend/src/App.svelte frontend/src/lib/api.js frontend/src/app.css \
   frontend/index.html frontend/vite.config.js \
-  docs/READ_FIRST.md docs/ROADMAP.md docs/USER_TODO.md \
+  werk/READ_FIRST.md werk/ROADMAP.md werk/USER_TODO.md \
   patches/README_patches.md ; do
   if [ -f "$f" ]; then printf "  OK  %5s  %s\n" "$(wc -l < "$f")" "$f"
   else                 printf "  ??  %5s  %s\n" "-" "$f"; fi
 done
 echo
 
-echo "=== BATON (expect exactly ONE docs/FOLLOWUP_*.md) ==="
-mapfile -t FUS < <(ls docs/FOLLOWUP_*.md 2>/dev/null)
+RF="werk/READ_FIRST.md"
+STAMP=$(grep -om1 "MERGED by werkguide [0-9a-f]*" "$RF" | awk '{print $NF}')
+LAYER_HEAD=$(git -C "$HOME/Progs/werkguide" rev-parse --short HEAD 2>/dev/null)
+if [ -z "$STAMP" ]; then echo "  !!  READ_FIRST.md carries no merge stamp"
+elif [ -z "$LAYER_HEAD" ]; then echo "  ..  layer repo unreachable, stamp $STAMP unverified"
+elif [ "$STAMP" != "$LAYER_HEAD" ]; then echo "  !!  merge STALE ($STAMP vs layers $LAYER_HEAD) - re-merge"
+else echo "  OK  merge current ($STAMP)"; fi
+
+echo "=== BATON (expect exactly ONE werk/FOLLOWUP_*.md) ==="
+mapfile -t FUS < <(ls werk/FOLLOWUP_*.md 2>/dev/null)
 if   [ "${#FUS[@]}" -eq 1 ]; then echo "  OK  baton: ${FUS[0]}"
-elif [ "${#FUS[@]}" -eq 0 ]; then echo "  !!  NO baton in docs/ (owed until first checkout)"
-else echo "  !!  ${#FUS[@]} batons - archive older to docs/legacy/followups/"; fi
+elif [ "${#FUS[@]}" -eq 0 ]; then echo "  !!  NO baton in werk/ (owed until first checkout)"
+else echo "  !!  ${#FUS[@]} batons - archive older to werk/legacy/followups/"; fi
 echo
 
 echo "=== MODELS PRESENT (under project, portable) ==="
@@ -98,10 +106,10 @@ NBAD=$(grep -c "^  !! " "$SSLOG" 2>/dev/null || true)
 NMISS=$(grep -c "^  ?? " "$SSLOG" 2>/dev/null || true)
 echo "  OK: $NOK   !!: $NBAD   ??: $NMISS"
 if [ "$NBAD" -eq 0 ] && [ "$NMISS" -eq 0 ]; then
-  echo "GREEN - nothing to paste; read docs/FOLLOWUP_*.md (baton) for the frontier."
+  echo "GREEN - nothing to paste; read werk/FOLLOWUP_*.md (baton) for the frontier."
 else
   echo "ATTENTION - copy from here down and paste to the assistant:"
   grep -E "^  (!!|\\?\\?) " "$SSLOG"
 fi
 echo ">> full log saved: $SSLOG (overwritten each run)"
-echo ">> Step-zero complete. Read docs/FOLLOWUP_*.md (baton) for frontier + greps."
+echo ">> Step-zero complete. Read werk/FOLLOWUP_*.md (baton) for frontier + greps."
