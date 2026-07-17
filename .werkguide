@@ -1,0 +1,10 @@
+[werkguide]
+werk = werk
+layers = core+findings-core+python+svelte
+delivery = bundled
+questions = ask
+consumer = chat
+mode = terminal-script
+model = claude
+
+findings = indexed
