@@ -52,6 +52,7 @@ Planned milestones (subject to change):
 - Video / multi-frame counting
 - One-port deployment bundle with optional auth
 - Fine-tuning on your own labeled crowds
+- Permissively-licensed detector option (would enable closed/commercial use, unlike the current AGPL YOLO11 path)
 
 ## Requirements
 
