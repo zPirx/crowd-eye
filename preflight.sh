@@ -3,7 +3,7 @@
 #   1) GIT   2) CLEAN .bak   3) VERIFY (layout + project asserts)
 # Grep "[ADAPT" for every slot. Project asserts plug into PHASE 3 - the
 # language layers (python.md s4 etc.) describe the assert recipes.
-# FILLED from preflight_core.sh b33fdb196746 - GENERATED, do not hand-edit;
+# FILLED from preflight_core.sh 3c9da45c23b6 - GENERATED, do not hand-edit;
 # project asserts live in werk/preflight_local.sh (sourced in PHASE 3);
 # regenerate: python3 /home/dave/Progs/werkguide/werkguide.py preflight .
 set -u
@@ -111,7 +111,13 @@ WERKGUIDE="/home/dave/Progs/werkguide"
 RF="werk/READ_FIRST.md"
 if [ -f "$RF" ] && [ -d "$WERKGUIDE/.git" ]; then
   STAMP=$(grep -om1 "MERGED by werkguide [0-9a-f]*" "$RF" | awk '{print $NF}')
-  CUR=$(git -C "$WERKGUIDE" rev-parse --short HEAD)
+  # The merge basis is the last commit touching an input the merge READS, meaning layers/
+  # or the generator, rather than repository HEAD. Measured at walk 34: 20 of 40 commits
+  # touched neither, so this rung redded a stamp that was in fact current on roughly half
+  # of all commits, and a rung that reds on a clean tree is a rung whose red gets waved
+  # through. One question, one algorithm (queue-402, wg-0027).
+  CUR=$(git -C "$WERKGUIDE" log -1 --format=%h -- layers/ werkguide.py)
+  [ -n "$CUR" ] || CUR=$(git -C "$WERKGUIDE" rev-parse --short HEAD)
   if [ -z "$STAMP" ]; then echo "  ??  READ_FIRST.md carries no merge stamp"
   elif [ "$STAMP" = "$CUR" ]; then
     SLINES=$(grep -om1 "lines: [0-9]*" "$RF" | grep -o "[0-9]*")

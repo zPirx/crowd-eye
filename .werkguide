@@ -1,10 +1,138 @@
-[werkguide]
-werk = werk
-layers = core+findings-core+python+svelte
-delivery = bundled
-questions = ask
-consumer = chat
-mode = terminal-script
-model = claude
+# werkguide.ini - werkguide settings for this project.
+# Edit a value, save, then regenerate the rules file (from the
+# project root):
+#     python werkguide.py merge .
+# Nothing takes effect until that re-merge rebuilds werk/READ_FIRST.md -
+# and a running chat session only changes behavior once the model has
+# read the new READ_FIRST. Paste it, or just tell the model the changed
+# rule directly for an instant switch.
 
+[ini-layout]
+# ---- ini_comments : comments in this file ---------------------
+#   on      = full per-key explanations (as generated)
+#   reduced = value explanations kept, title rulers dropped
+#   minimal = only this block survives; every key keeps its valid
+#             values inline, e.g.  delivery = bundled  # bundled|gated
+ini_comments = on
+# ---- ini_spacing : blank lines between keys -------------------
+#   normal | compact (blank lines only before section headers)
+ini_spacing = normal
+
+[werkguide]
+# ---- werk : name of the working-state folder ------------------
+werk = werk
+# ---- layers : which rule files merge into READ_FIRST ----------
+#   plus-joined list, e.g. core+findings-core+commands
+layers = frame+formats+walks+findings-delivery+findings-anchoring+findings-probes+findings-git+findings-state+findings-workflow+python+svelte
+# ---- model : per-LLM entry filter (empty = all entries) -------
+model = claude
+# ---- notes_file : the model notebook filename -----------------
+notes_file = NOTES.md
+
+[behavior]
+# One value per key. The chosen value swaps rule TEXT in the
+# merged READ_FIRST - re-merge after every edit.
+
+# ---- delivery : how patches arrive ----------------------------
+#   bundled = dry-run and apply fences in one message; you read
+#             the dry-run verdict before pasting the apply
+#   gated   = apply is delivered only after you confirm green
+delivery = bundled
+
+# ---- questions : how the model asks ---------------------------
+#   ask   = stops at each question
+#   batch = collects questions, asks once
+#   auto  = decides itself and logs the decision
+questions = ask
+
+# ---- consumer : who executes the blocks -----------------------
+#   chat    = you paste blocks into a terminal (paste-relay)
+#   harness = a tool-calling runtime executes for the model
+consumer = chat
+
+# ---- mode : terminal dialect ----------------------------------
+#   terminal-script = normal shell
+#   craftwerk       = app-terminal quirks (line-wise, no rc)
+mode = terminal-script
+
+# ---- findings : how much of the rule corpus renders -----------
+#   full    = every rule inline
+#   indexed = rare rules collapse to one-line index rows
 findings = indexed
+
+# ---- findings_index : the collapsed rows themselves -----------
+#   on  = index rows listed (grep line per rule)
+#   off = rows dropped, only the fetch instruction survives
+findings_index = on
+
+# ---- session : patches before the checkout ask ----------------
+#   short | medium | long | open
+session = medium
+
+# ---- design : on a design flaw in your request ----------------
+#   proceed = states the flaw, proceeds on its recommendation,
+#             your veto stands
+#   ask     = states the flaw and waits
+design = proceed
+
+# ---- notes : how often the model writes findings to disk ------
+#   eager    = on its own initiative
+#   detailed = eager plus full-context notes
+#   asked    = only when you say "take a note"
+notes = eager
+
+# ---- verbosity : answer length --------------------------------
+#   terse   = short answers, commands first
+#   explain = reasoning alongside the commands
+verbosity = terse
+
+# ---- smoke : post-apply verification --------------------------
+#   always       = every patch is smoke-tested
+#   trivial-skip = one-liners may skip the smoke
+smoke = always
+
+# ---- eval : the abcd session evaluation at checkout -----------
+#   always = close refuses until it ran
+#   asked  = runs on demand only
+eval = always
+
+# ---- flow : where work items come from ------------------------
+#   planned = frontier comes from the plan of record
+#   organic = fixes land immediately, roadmap is a backlog
+flow = planned
+
+# ---- tutorial : explanatory tool prints -----------------------
+#   on | off  (per-site control in [tutorials] below)
+tutorial = on
+
+# ---- clipboard : auto-copy pipe on delivered fences -----------
+#   off | x11 (xclip) | wayland (wl-copy) | osx (pbcopy)
+#   | windows (clip.exe)
+clipboard = off
+
+[tutorials]
+# One switch per hint site: on | off | once.
+#   once = fires at first use, then self-silences
+#          (state file: werk/.checkout/tut_seen)
+# The global tutorial key above overrides everything here.
+# A site missing from this list stays on.
+#
+# Site -> what triggers it:
+#   close     = checkout close (transfer.txt paste-list explainer)
+#   open      = checkout open (fill-destinations walkthrough)
+#   preflight = status ALL GREEN (what the reconcile proved)
+#   notes     = first census consume (note distribution)
+#   clipboard = init (per-OS copy-pipe setup)
+close = on
+open = on
+preflight = on
+notes = on
+clipboard = on
+
+[transfer]
+# What werk/transfer.txt carries; the paste list is always in.
+transfer_content = true
+transfer_tree = true
+# transfer_skip = .git,legacy,...  (uncomment to replace defaults)
+# tokens_per_char = 0.25  (estimate ratio ~4 chars/token, 2026-07-19)
+# token_cmd =   (external exact counter: stdin -> integer stdout)
