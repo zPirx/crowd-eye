@@ -241,14 +241,6 @@ settings.json      saved analysis settings - not in git
 ui_state.json      saved UI view-state (sizes, folds, zoom) - not in git
 ```
 
-## How this code was made
-
-This code is AI-drafted but human-directed and human-verified from the concept phase through every single step. Including testing and checking the code comments.
-
-No agent tools like Claude Code or Codex are involved. Every step is executed manually by me and every result is checked and thoroughly tested.
-
-Full policy: [AI_POLICY.md](AI_POLICY.md)
-
 ## License
 
 AGPL-3.0-only, see [LICENSE](LICENSE).
@@ -267,4 +259,4 @@ permissively licensed detector, or buying an Ultralytics Enterprise license.
 
 ## AI policy
 
-The code here is drafted by AI and directed and verified by me, with no autonomous agents or agent swarms. The full policy, including how to contribute with AI, is in [AI_POLICY.md](AI_POLICY.md).
+The code here is drafted by AI and directed and verified by me, with no autonomous agents or agent swarms. This project used no agent tools at all: I ran every step by hand and tested every result. The full policy, including how to contribute with AI, is in [AI_POLICY.md](AI_POLICY.md).
