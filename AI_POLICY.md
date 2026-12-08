@@ -2,20 +2,18 @@
 
 ## How I use AI in this project
 
-The code here is AI-drafted but human-directed and human-verified. I design the approach and run every step manually. I read every output and test every result.
+The code here is drafted by AI and directed and verified by me. I design the approach, run every step myself, read every output and test every result.
 
-No autonomous agent tools like Claude Code or Codex are used. The AI assists but does not act on its own.
+I don't use autonomous agents or agent swarms. Every task comes from a plan I curate. The AI drafts each step as a command block, and I run it in my terminal and check the result before the next step. When I hand a single task to an agent tool such as Claude Code or Codex, I review its result before anything is applied.
 
-My working method and verification routine are documented in the templates here: https://github.com/zPirx/.github/tree/main/templates
-
-I am not a native English speaker and I use AI to help me write clearly. The technical decisions and the responsibility for them are mine.
+I'm not a native English speaker, and I use AI to help me write clearly. The technical decisions are mine, and so is the responsibility for them.
 
 ## If you want to contribute
 
-You are welcome to use AI too. I only ask that you:
+You're welcome to use AI too. I only ask that you:
 
 - understand your change and can explain it if I ask
-- disclose that AI was involved and roughly how
-- test it before opening the PR
+- say that AI was involved, and roughly how
+- test your change before opening the pull request
 
-I review and merge based on whether the change is correct and fits the project. The final decision is mine but I am friendly. So ask if anything is unclear.
+I review and merge based on whether a change is correct and fits the project. The final decision is mine, but I'm happy to help, so just ask if anything is unclear.

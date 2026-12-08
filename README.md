@@ -265,3 +265,6 @@ source of your modifications.
 Using this code in a closed product would require replacing YOLO11 with a
 permissively licensed detector, or buying an Ultralytics Enterprise license.
 
+## AI policy
+
+The code here is drafted by AI and directed and verified by me, with no autonomous agents or agent swarms. The full policy, including how to contribute with AI, is in [AI_POLICY.md](AI_POLICY.md).
